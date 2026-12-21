@@ -20,7 +20,8 @@ CONTROL, overview
   next                        only what waits for control
   wake [minutes]              run in the background: ends when something new waits
 CONTROL, shipping
-  merge <worker>              finished work onto the line   (--outside-ok "<why>"  --protected-ok  --yes "<his words>")
+  merge <worker>              finished work onto the line   (--outside-ok "<why>"  --protected-ok
+                              --fixes-seen "<what you saw>"  --yes "<his words>")
   release plan | go | done "<checked>" | back      one at a time   (--yes "<his words>")
 CONTROL, house
   stop "<his words>" | go-on "<his words>"     nothing starts, merges or goes live in between
@@ -60,7 +61,7 @@ def main(argv):
         return health.heavy(rest[0], rest[1:], cwd=os.getcwd())
     p = argparse.ArgumentParser(prog="ctl " + word, add_help=False, allow_abbrev=False)
     p.add_argument("a", nargs="*")
-    for f in ("--file", "--drop", "--outside-ok", "--yes", "--recommend"):
+    for f in ("--file", "--drop", "--outside-ok", "--fixes-seen", "--yes", "--recommend"):
         p.add_argument(f, default="")
     for f in ("--protected-ok", "--stopped", "--nothing"):
         p.add_argument(f, action="store_true")
@@ -71,7 +72,7 @@ def main(argv):
         "send": (1, lambda: work.send(a[0], text())), "answer": (1, lambda: work.send(a[0], text(), answers=True)),
         "sent": (1, lambda: work.sent(a[0])), "screen": (1, lambda: work.screen(a[0], int(a[1]) if len(a) > 1 else 20)),
         "close": (1, lambda: work.close(a[0], o.drop)), "status": (0, watch.status), "next": (0, watch.next_), "wake": (0, lambda: watch.wake(*a[:1])),
-        "merge": (1, lambda: ship.merge(a[0], o.outside_ok, o.protected_ok, o.yes)),
+        "merge": (1, lambda: ship.merge(a[0], o.outside_ok, o.protected_ok, o.yes, o.fixes_seen)),
         "release": (0, lambda: ship.release(a[0] if a else "plan", " ".join(a[1:]), o.yes)),
         "stop": (1, lambda: halt(" ".join(a))), "go-on": (1, lambda: halt(" ".join(a), on=True)),
         "takeover": (0, health.takeover), "doctor": (0, health.doctor), "log": (1, lambda: c.log(" ".join(a))),

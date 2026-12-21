@@ -63,8 +63,8 @@ recommendation first. The worker goes on meanwhile.
 
 **6. Look at finished work.** READY is a claim. Read the report (what is NOT proven?), and the list `ctl merge` prints: files nobody asked
 for, deleted tests, changed checks. The proof is thin? Send it back with the one thing to show. Something he can see: look at the picture yourself.
-A fresh reviewer (`ctl new review <name>-review`) when `ctl merge` asks for one, when the change is big, or when you are not sure. One round, then the fixes, then a look
-at the fixes. High and medium findings go back to the worker; small ones too, in the same note. You decide about findings, not the reviewer.
+A fresh reviewer (`ctl new review <name>-review`) when `ctl merge` asks for one, when the change is big, or when you are not sure. One round, then the fixes, then your
+own look at what changed since (`ctl merge` shows it; risky files changed again: a fresh reviewer again). High and medium findings go back to the worker; small ones too, in the same note. You decide about findings, not the reviewer.
 
 **7. Merge.** `ctl merge <name>`, one at a time. It takes only the commit that was READY, in its files, reviewed where it must be. Local
 projects: combined, checked together, then the line moves. Pull requests: the newest line in it, GitHub green, then merged.

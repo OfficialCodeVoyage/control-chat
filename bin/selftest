@@ -129,7 +129,15 @@ mv .control/control.conf.bak .control/control.conf
 printf '# ok\nPROVEN: read\n-\n' > .control/live/workers/payer-review/REPORT.md; cd "$FAKE_HOME/shop/payer-review"
 ok "a review needs a verdict" 2 "MERGE or FIX" "$C" ready "looks fine"
 ok "a review with one" 0 "Recorded" "$C" ready "MERGE: high 0, medium 0, low 0"; cd "$T/shop"
-ok "reviewed, it merges" 0 "payer is on next" "$C" merge payer
+cd "$FAKE_HOME/shop/payer"; echo 2 > pay/x; git commit -qam "a fix"; "$C" check >/dev/null; "$C" ready "pays, fixed" >/dev/null; cd "$T/shop"
+ok "risky files changed after the review: a fresh reviewer again" 2 "risky files changed after the review" "$C" merge payer --fixes-seen "fine"
+sed -i.bak -e 's|^RISKY=.*|RISKY=|' .control/control.conf; sed -i.bak2 's/^minutes: 10/minutes: 10\nreview: fresh/' .control/live/workers/payer/BRIEF.md
+ok "small fixes after a review: read them first" 2 "changed since then: pay/x" "$C" merge payer
+ok "read, it merges" 0 "payer is on next" "$C" merge payer --fixes-seen "only the sum"; mv .control/control.conf.bak .control/control.conf
+begin payer2 "pay/"; cd "$FAKE_HOME/shop/payer2" && echo 3 > pay/x && git commit -qam pay2; printf '# done\nPROVEN\n-\n' > "$T/shop/.control/live/workers/payer2/REPORT.md"; "$C" check >/dev/null; "$C" ready "pays more" >/dev/null; cd "$T/shop"
+"$C" new review payer2-review >/dev/null; sed -i.bak -e 's/^reviews:.*/reviews: payer2/' -e 's/<that worker>/payer2/' -e 's/^3\. .*/3. The sum./' .control/live/workers/payer2-review/BRIEF.md; "$C" launch payer2-review >/dev/null
+printf '# ok\nPROVEN: read\n-\n' > .control/live/workers/payer2-review/REPORT.md; cd "$FAKE_HOME/shop/payer2-review" && "$C" ready "MERGE: high 0, medium 0, low 0" >/dev/null; cd "$T/shop"
+ok "reviewed, it merges" 0 "payer2 is on next" "$C" merge payer2
 
 elif [ "$1" = release ]; then
 start shop; begin() { cd "$T/shop" && brief "$1" "$2" && "$C" launch "$1" >/dev/null; }

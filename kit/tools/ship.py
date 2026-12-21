@@ -34,7 +34,7 @@ def rel():
 
 
 # ---------------------------------------------------------------- merge
-def gate(d, outside, protected):
+def gate(d, outside, protected, fixes):
     """The checks both styles share. Prints the whole file list: control reads it, every time."""
     worker = d["worker"]
     if d["kind"] != "code" or d["state"] != "ready":
@@ -59,10 +59,25 @@ def gate(d, outside, protected):
     if risky or c.brief(worker).get("review") == "fresh":
         seen = [r for r in c.workers(None) if r.get("reviews") == worker and (r.get("ready") or {}).get("line", "").startswith("MERGE")]
         good = {r["ready"]["sha"] for r in seen} | {json.loads(c.read(p)).get("ready", {}).get("sha") for p in archived(worker)}
-        if sha not in good and d["ready"].get("reviewed") not in good:
-            raise c.Stop("it needs a fresh reviewer first (%s): ctl new review %s-review, launch it, and merge when it says MERGE on %s"
-                         % (", ".join(risky[:4]) or "its brief says so", worker, sha[:9]), 2)
+        if sha not in good:
+            fixes_only(worker, sha, line, files, [g for g in good if g and c.git_ok("merge-base", "--is-ancestor", g, sha)], risky, fixes)
     return sha, line, files
+
+
+def fixes_only(worker, sha, line, files, before, risky, fixes):
+    """A reviewer said MERGE on an earlier commit: control looks at what came after itself, one round is enough. Risky files changed again: no."""
+    fresh = "ctl new review %s-review, launch it, and merge when it says MERGE on %s" % (worker, sha[:9])
+    if not before:
+        raise c.Stop("it needs a fresh reviewer first (%s): %s" % (", ".join(risky[:4]) or "its brief says so", fresh), 2)
+    last = min(before, key=lambda g: int(c.git("rev-list", "--count", "%s..%s" % (g, sha))))
+    since = [f for f in c.git("diff", "--name-only", last, sha).splitlines() if f in files]
+    again = [f for f in since if f in risky]
+    if again:
+        raise c.Stop("risky files changed after the review (%s): a fresh reviewer reads that change (git diff %s %s): %s" % (", ".join(again[:4]), last[:9], sha[:9], fresh), 2)
+    if since and not fixes:
+        raise c.Stop("the reviewer said MERGE on %s; changed since then: %s. Read it: git diff %s %s\nOnly the fixes you asked for? then add --fixes-seen \"<what you saw>\". "
+                     "More than that? %s" % (last[:9], ", ".join(since[:8]), last[:9], sha[:9], fresh), 2)
+    c.log("%s after its review at %s: %s" % (worker, last[:9], fixes or "nothing of its own changed"))
 
 
 def archived(worker):
@@ -75,10 +90,10 @@ def archived(worker):
             yield p
 
 
-def merge(worker, outside="", protected=False, yes=""):
+def merge(worker, outside="", protected=False, yes="", fixes=""):
     with c.lock("merge", wait=False):
         d = c.load(worker)
-        sha, line, files = gate(d, outside, protected)
+        sha, line, files = gate(d, outside, protected, fixes)
         if not c.conf("LIVE"):
             need_yes("release", "%s goes live: %s" % (worker, d["ready"]["line"]), yes)
         need_yes("merge", "%s goes onto %s: %s" % (worker, c.conf("LINE"), d["ready"]["line"]), yes)
