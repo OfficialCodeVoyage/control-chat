@@ -112,6 +112,7 @@ def launch(worker):
     if old and old.get("state") not in ("closed", "failed"):
         raise c.Stop("`%s` is open already (%s): `ctl send %s` or `ctl restart %s`" % (worker, old["state"], worker, worker), 2)
     busy = [x for x in c.workers(("starting", "working", "asking", "ready")) if x["state"] != "ready" or x["kind"] == "code"]  # unmerged work counts
+    busy = [x for x in busy if x["state"] != "ready" or x["worker"] != b.get("reviews")]  # but it is at rest while its own reviewer reads it
     if len(busy) >= int(c.conf("MAX_WORKERS")):
         raise c.Stop("%d workers are open (MAX_WORKERS=%s): %s. Close or finish one first."
                      % (len(busy), c.conf("MAX_WORKERS"), ", ".join(x["worker"] for x in busy)), 75)

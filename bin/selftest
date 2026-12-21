@@ -123,7 +123,9 @@ ok "  settled, it merges" 0 "late is on next" "$C" merge late --outside-ok "on p
 begin payer "pay/"; cd "$FAKE_HOME/shop/payer" && mkdir pay && echo 1 > pay/x && git add pay && git commit -qm pay; printf '# done\nPROVEN\n-\n' > "$T/shop/.control/live/workers/payer/REPORT.md"; "$C" check >/dev/null; "$C" ready "pays" >/dev/null; cd "$T/shop"
 ok "risky files need a fresh reviewer" 2 "fresh reviewer" "$C" merge payer
 "$C" new review payer-review >/dev/null; sed -i.bak -e 's/^reviews:.*/reviews: payer/' -e 's/<that worker>/payer/' -e 's/^3\. .*/3. The sum./' .control/live/workers/payer-review/BRIEF.md
-ok "launch the reviewer" 0 "is working" "$C" launch payer-review
+sed -i.bak 's/^MAX_WORKERS=.*/MAX_WORKERS=2/' .control/control.conf
+ok "launch the reviewer, though the limit is reached: the work it reads is at rest" 0 "is working" "$C" launch payer-review
+mv .control/control.conf.bak .control/control.conf
 printf '# ok\nPROVEN: read\n-\n' > .control/live/workers/payer-review/REPORT.md; cd "$FAKE_HOME/shop/payer-review"
 ok "a review needs a verdict" 2 "MERGE or FIX" "$C" ready "looks fine"
 ok "a review with one" 0 "Recorded" "$C" ready "MERGE: high 0, medium 0, low 0"; cd "$T/shop"
