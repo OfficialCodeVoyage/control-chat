@@ -78,7 +78,7 @@ def look(root):
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$", main):  # it ends up in a command line
         raise SystemExit("the main branch is called %r: rename it to plain letters first" % main)
     flows = {f: read(os.path.join(root, f)) for f in tracked if re.match(r"\.github/workflows/.*\.ya?ml$", f)}
-    ci = [f for f, t in flows.items() if "pull_request" in t]
+    ci = [f for f, t in flows.items() if re.search(r"(?m)^on:.*\bpull_request\b|^  pull_request:", t)]
     info = json.loads((run("gh", "api", "repos/" + slug, timeout=20) if slug else "") or "{}")
     if slug and ci:
         s["SHIP"], s["LINE"] = "pr", main
@@ -167,7 +167,7 @@ def look(root):
 
     # what needs care
     risky = sorted({"%s/" % m.group(1) for f in tracked for m in [re.match(
-        r"(?i)((?:[^/]+/)*(?:billing|payments?|stripe|checkout|auth|login|security|migrations|crypto|permissions|save|economy))/", f)] if m
+        r"(?i)((?:[^/]+/)*(?:billing|payments?|stripe|checkout|auth|login|security|migrations|drizzle|prisma|crypto|permissions|save|economy))/", f)] if m
         and not re.search(r"(?i)(^|/)(docs?|tests?|__tests__|__mocks__|messages|public|node_modules|\.\w+)/", f)}, key=len)
     risky = [r for r in risky if not any(r != q and r.startswith(q) for q in risky)][:14]
     s["RISKY"] = ", ".join(risky)
