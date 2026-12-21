@@ -134,10 +134,15 @@ ok "risky files changed after the review: a fresh reviewer again" 2 "risky files
 sed -i.bak -e 's|^RISKY=.*|RISKY=|' .control/control.conf; sed -i.bak2 's/^minutes: 10/minutes: 10\nreview: fresh/' .control/live/workers/payer/BRIEF.md
 ok "small fixes after a review: read them first" 2 "changed since then: pay/x" "$C" merge payer
 ok "read, it merges" 0 "payer is on next" "$C" merge payer --fixes-seen "only the sum"; mv .control/control.conf.bak .control/control.conf
-begin payer2 "pay/"; cd "$FAKE_HOME/shop/payer2" && echo 3 > pay/x && git commit -qam pay2; printf '# done\nPROVEN\n-\n' > "$T/shop/.control/live/workers/payer2/REPORT.md"; "$C" check >/dev/null; "$C" ready "pays more" >/dev/null; cd "$T/shop"
-"$C" new review payer2-review >/dev/null; sed -i.bak -e 's/^reviews:.*/reviews: payer2/' -e 's/<that worker>/payer2/' -e 's/^3\. .*/3. The sum./' .control/live/workers/payer2-review/BRIEF.md; "$C" launch payer2-review >/dev/null
-printf '# ok\nPROVEN: read\n-\n' > .control/live/workers/payer2-review/REPORT.md; cd "$FAKE_HOME/shop/payer2-review" && "$C" ready "MERGE: high 0, medium 0, low 0" >/dev/null; cd "$T/shop"
-ok "reviewed, it merges" 0 "payer2 is on next" "$C" merge payer2
+"$C" close payer-review >/dev/null; "$C" close payer >/dev/null
+begin payer "pay/"; cd "$FAKE_HOME/shop/payer" && echo 3 > pay/x && git commit -qam pay2; printf '# done\nPROVEN\n-\n' > "$T/shop/.control/live/workers/payer/REPORT.md"; "$C" check >/dev/null; "$C" ready "pays more" >/dev/null; cd "$T/shop"
+ok "an older review under the same name does not count" 2 "it needs a fresh reviewer first" "$C" merge payer --fixes-seen "fine"
+"$C" new review payer-review >/dev/null; sed -i.bak -e 's/^reviews:.*/reviews: payer/' -e 's/<that worker>/payer/' -e 's/^3\. .*/3. The sum./' .control/live/workers/payer-review/BRIEF.md; "$C" launch payer-review >/dev/null
+printf '# ok\nPROVEN: read\n-\n' > .control/live/workers/payer-review/REPORT.md; cd "$FAKE_HOME/shop/payer-review" && "$C" ready "MERGE: high 0, medium 0, low 0" >/dev/null; cd "$T/shop"
+cd "$FAKE_HOME/shop/payer"; git mv pay/x x2.txt; git commit -qm moved; "$C" check >/dev/null; "$C" ready "moved" >/dev/null; cd "$T/shop"
+ok "a risky file moved away after the review: a fresh reviewer again" 2 "risky files changed after the review (pay/x)" "$C" merge payer --outside-ok "moved" --fixes-seen "fine"
+cd "$FAKE_HOME/shop/payer"; git revert --no-edit HEAD >/dev/null; "$C" check >/dev/null; "$C" ready "moved back" >/dev/null; cd "$T/shop"
+ok "back to what was reviewed, it merges" 0 "payer is on next" "$C" merge payer
 
 elif [ "$1" = release ]; then
 start shop; begin() { cd "$T/shop" && brief "$1" "$2" && "$C" launch "$1" >/dev/null; }

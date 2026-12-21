@@ -60,7 +60,9 @@ def gate(d, outside, protected, fixes):
         seen = [r for r in c.workers(None) if r.get("reviews") == worker and (r.get("ready") or {}).get("line", "").startswith("MERGE")]
         good = {r["ready"]["sha"] for r in seen} | {json.loads(c.read(p)).get("ready", {}).get("sha") for p in archived(worker)}
         if sha not in good:
-            fixes_only(worker, sha, line, files, [g for g in good if g and c.git_ok("merge-base", "--is-ancestor", g, sha)], risky, fixes)
+            # an earlier review counts only for this piece of work: one that is on the line already belonged to older work under the same name
+            fixes_only(worker, sha, line, files, [g for g in good if g and c.git_ok("merge-base", "--is-ancestor", g, sha)
+                                                  and not c.git_ok("merge-base", "--is-ancestor", g, line)], risky, fixes)
     return sha, line, files
 
 
@@ -70,8 +72,9 @@ def fixes_only(worker, sha, line, files, before, risky, fixes):
     if not before:
         raise c.Stop("it needs a fresh reviewer first (%s): %s" % (", ".join(risky[:4]) or "its brief says so", fresh), 2)
     last = min(before, key=lambda g: int(c.git("rev-list", "--count", "%s..%s" % (g, sha))))
-    since = [f for f in c.git("diff", "--name-only", last, sha).splitlines() if f in files]
-    again = [f for f in since if f in risky]
+    own = set(files) | set(c.git("diff", "--name-only", "--no-renames", "%s...%s" % (line, last)).splitlines())  # also what it took out again
+    since = [f for f in c.git("diff", "--name-only", "--no-renames", last, sha).splitlines() if f in own]
+    again = [f for f in since if c.matches(f, c.globs("RISKY"))]
     if again:
         raise c.Stop("risky files changed after the review (%s): a fresh reviewer reads that change (git diff %s %s): %s" % (", ".join(again[:4]), last[:9], sha[:9], fresh), 2)
     if since and not fixes:
