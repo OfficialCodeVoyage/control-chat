@@ -27,4 +27,4 @@ Newer tools for one project: say "update the kit" there, or `bin/update <project
 
 Needs: macOS with git, `/usr/bin/python3`, Orca with its command line tool, Claude Code; `gh` for projects with pull requests.
 
-The project's base (CLAUDE.md, rules, push guard) is not this kit's job: that is `claude-code-project-foundation`. This sits on top of it.
+The project's base (CLAUDE.md, rules, push guard) is not this kit's job: that is the `new-project-foundation` repo. This sits on top of it.

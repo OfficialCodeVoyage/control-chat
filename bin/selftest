@@ -141,6 +141,10 @@ ok "he says stop" 0 "Stopped" "$C" stop "wait a moment"
 ok "  nothing merges" 4 "the owner stopped the work" "$C" merge red
 ok "  go on" 0 "Going on" "$C" go-on "go on"
 
+echo "- 1 May: \"never raise a price\"" >> .control/PROJECT.md; git commit -qam "a decision of his"
+ok "control's own papers flow into the line" 0 "Release 01, planned" "$C" release plan
+ok "  they are there" 0 "never raise" git show next:.control/PROJECT.md
+
 # --- release and the way back
 ok "plan a release" 0 "Release 01, planned" "$C" release plan
 ok "it waits for the owner's yes" 4 "NEEDS THE OWNER'S YES" "$C" release go

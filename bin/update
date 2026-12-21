@@ -87,6 +87,11 @@ def main(argv):
             f.write(init.HOME + "\n")
     print("%s%s is at kit %s now%s" % ("dry run: nothing written. " if dry else "", top, init.run("git", "log", "-1", "--format=%h", "--", "kit", cwd=init.HOME),
                                       ", %d to settle" % clash if clash else ""))
+    if not dry:
+        print("Next: %scommit .control alone%s. Restart a running `ctl wake`. The code need not be read." % (
+            "settle the clashes, then " if clash else "",
+            " on a short branch, with a pull request" if "\nSHIP=pr" in init.read(os.path.join(target, "control.conf")) else
+            " where the main folder stands; `ctl` takes it into the line by itself"))
     return 1 if clash else 0
 
 

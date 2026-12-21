@@ -121,10 +121,27 @@ def fresh_line():
             raise Stop("the line `%s` does not exist and LIVE names no branch to make it from" % conf("LINE"), 2)
         git("branch", conf("LINE"), start)
         log("made the line %s at %s" % (conf("LINE"), start[:9]))
+    else:
+        own_papers()
     tip = sha(line_ref())
     if not tip:
         raise Stop("no commit at %s" % line_ref())
     return tip
+
+
+def own_papers():
+    """Local style: control commits its own files (.control, rules) on the live branch, where the main folder stands. They flow into the line
+    by themselves. Anything else on the live branch that the line lacks is left for control to look at."""
+    live, line = sha(conf("LIVE")) if conf("LIVE") else "", sha("refs/heads/" + conf("LINE"))
+    if not live or git_ok("merge-base", "--is-ancestor", live, line) or git("branch", "--show-current", ok=False) == conf("LINE"):
+        return
+    files = git("diff", "--name-only", "%s...%s" % (line, live)).splitlines()
+    if not files or [f for f in files if not matches(f, globs("PROTECTED"))] or clash(line, live):
+        return
+    tree = git("merge-tree", "--write-tree", line, live).splitlines()[0]
+    new = git("commit-tree", tree, "-p", line, "-p", live, "-m", "Take in control's own files from " + conf("LIVE"))
+    git("update-ref", "refs/heads/" + conf("LINE"), new, line)
+    log("%s took in control's own files from %s: %s" % (conf("LINE"), conf("LIVE"), ", ".join(files[:6])))
 
 
 # ---------------------------------------------------------------- time, log, files
