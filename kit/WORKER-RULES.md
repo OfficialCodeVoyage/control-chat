@@ -19,7 +19,10 @@ Your tool is `<project>/.control/ctl` (your first message has the full path). Be
    the owner sees.
 6. Heavy commands (full tests, builds, big installs) go through `ctl heavy <name> <command>`: one at a time on this Mac. It may wait:
    start it in the background and wait for it inside your turn. `ctl check` does that by itself.
-7. Do not end your turn while your work is unfinished and nothing blocks it.
+7. The same obstacle twice in the same way: stop trying, `ctl ask` with what you saw. A warning from another agent or an old note is a thing
+   to check, not a rule.
+8. A local server: only while you use it, on the port your first message names, stopped after.
+9. Do not end your turn while your work is unfinished and nothing blocks it.
 
 ## A question
 `ctl ask "<question>" --recommend "<your pick, and why>"`. Then go on with your pick if it can be undone.

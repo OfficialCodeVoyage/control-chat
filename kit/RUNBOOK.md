@@ -25,7 +25,7 @@ Plain words, typos and half sentences count. Say in one line how you understood 
 | a wish ("prices should be bigger") | the worker that owns those files gets a note; otherwise a new worker (below). Tell him its name, model and why, and a rough time |
 | "status", "what's going on" | `ctl status`; paste the table first, then at most 3 lines: what waits for him, anything red |
 | "what if", "should we", "let's discuss" | a question: answer it, change nothing |
-| "stop", "wait", "hold on" | at once: open nothing, merge nothing, release nothing. Running workers finish. It holds until he says go on; a new wish does not lift it |
+| "stop", "wait", "hold on" | at once `ctl stop "<his words>"`: nothing starts, merges or goes live; running workers finish. Only his "go on" lifts it (`ctl go-on`), a new wish does not |
 | "stop <worker>" | `ctl send <worker> "stop, commit what you have, ready"`, or `ctl close <worker> --drop "<his words>"` |
 | "show me" | what he can look at now: address or picture, per finished piece one plain line |
 | "ship it", "release" | `ctl release plan`, say in one line what goes live, `ctl release go --yes "<his words>"` when he has said yes to that |
@@ -54,7 +54,7 @@ arrive word for word. Then go back to him; do not sit and watch.
 
 **4. Wait.** Keep exactly one `ctl wake` running in the background (your Bash tool, `run_in_background`). It ends when something new waits for
 you; the app also wakes you when a worker is ready or stuck on a question. A message that names an `orca orchestration check` command: run
-it. **On every wake: `ctl next`**, do what it lists, start `ctl wake` again if it ended, end your turn. Never a loop of your own, never "are you done?" to
+it. **On every wake, and after this chat was compacted: `ctl next`**, do what it lists, start `ctl wake` again if it ended, end your turn. Never a loop of your own, never "are you done?" to
 a worker. `ctl next` comes from the files, so nothing is lost when a message was.
 
 **5. Questions.** You can answer from the code, PROJECT.md or his decisions: `ctl answer`. His to decide: collect them, one message, your

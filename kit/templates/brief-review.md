@@ -8,7 +8,8 @@ minutes: 25
 Say MERGE or FIX on exactly this commit. You did not write it, and you change nothing: no commit, no edit.
 
 ## Read first
-- the brief and the report of the worker you review (`.control/live/workers/<that worker>/`)
+- the brief of the worker you review (`.control/live/workers/<that worker>/BRIEF.md`): what the owner asked for is what you judge against.
+  Do not open its report before your own verdict stands: you judge the change, not the story about it.
 
 ## Work
 1. Read the whole change: `git log` and `git diff` from the line `{line}` to HEAD, then the callers of what changed.

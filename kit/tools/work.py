@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import zlib
 
 import common as c
 from health import heavy
@@ -14,7 +15,7 @@ PROMPT = """You are the worker `{worker}` of the project {project}. Read these t
 1. {kit}/WORKER-RULES.md
 2. {kit}/PROJECT.md
 3. {dir}/BRIEF.md
-Your folder is {path}, your branch is {branch}. Nobody answers in this chat: decide, do, write it down.
+Your folder is {path}, your branch is {branch}, your port for a local server is {port}. Nobody answers in this chat: decide, do, write it down.
 Your tool is {kit}/ctl. When the work is done, run its `ready`: that also sends the one "worker_done" for you, so send none yourself."""
 AGAIN = """
 An earlier chat did part of this and is gone. Before you do anything: `git status`, `git log --oneline -15`, the notes in {dir}/sent/, and what is
@@ -154,7 +155,8 @@ def open_chat(worker, L, text):
     here = c.worker_dir(worker)
     word, effort = d["model"].split()
     prompt = os.path.join(here, "sent", "%02d-start.md" % len(glob.glob(os.path.join(here, "sent", "*.md"))))
-    c.write(prompt, text.format(worker=worker, project=c.conf("PROJECT"), kit=c.KIT, dir=here, path=d["path"], branch=d["branch"]))
+    port = 4000 + zlib.crc32(os.path.realpath(d["path"]).encode()) % 5000  # the same after a restart, another one for every worker and project
+    c.write(prompt, text.format(worker=worker, project=c.conf("PROJECT"), kit=c.KIT, dir=here, path=d["path"], branch=d["branch"], port=port))
     want = "%s %s" % (c.conf("MODEL_" + word.upper()), effort)
     got = L.start(d, worker, prompt, *want.split())
     if got.get("got") != want:
@@ -298,6 +300,10 @@ def ready(line, nothing=False):
             bad.append("no commit of yours on the branch. Nothing had to change? say so: ctl ready \"<why>\" --nothing")
         elif (d.get("checked") or {}).get("sha") != tip or d["checked"]["rc"]:
             bad.append("the check has not passed on your last commit %s: run `ctl check` first" % tip[:9])
+        else:
+            both = c.clash(c.fresh_line(), tip)
+            if both:
+                bad.append("it clashes with the newest %s in %s: merge that into your branch, keep what both sides meant, check again" % (c.conf("LINE"), ", ".join(both)))
         if c.pr_style() and not bad:
             extra["pr"] = pull_request(d, tip, bad)
     elif ahead != "0":
@@ -346,13 +352,13 @@ def close(worker, drop=""):
         dirty = c.git("status", "--porcelain", cwd=path)
         if dirty:
             raise c.Stop("not closed: the folder holds unsaved work. Have it committed or name why it can go.\n" + dirty[:600])
+    if d["state"] in ("working", "asking") and not drop:
+        raise c.Stop("not closed: %s is still %s. Wait for its READY, or `ctl close %s --drop \"<why>\"`." % (worker, d["state"], worker))
     if d["kind"] == "code" and not (d.get("ready") or {}).get("nothing") and d.get("branch"):
         done, tip = landed(d)
         if not done and not drop:
             raise c.Stop("not closed: %s (%s) is not on %s. Merge it, or `ctl close %s --drop \"<why>\"` (the branch stays)."
                          % (d["branch"], tip[:9], c.conf("LINE"), worker))
-    elif d["state"] in ("working", "asking") and not drop:
-        raise c.Stop("not closed: %s is still %s. Read its report first, or `--drop \"<why>\"`." % (worker, d["state"]))
     tip = c.sha("refs/heads/" + d["branch"]) if d.get("branch") else ""
     if path:
         c.launcher().close(d)

@@ -58,6 +58,9 @@ def owed(open_ones):
                                 % (worker, quiet, worker, worker)))
             elif chat["state"] == "working" and chat["minutes"] >= int(c.conf("STUCK_MINUTES")):
                 out.append((1, worker + " stuck", 9, "%s shows no sign of life for %d min\n    -> ctl screen %s" % (worker, chat["minutes"], worker)))
+    stop = c.read(os.path.join(c.LIVE, "STOP")).strip()
+    if stop:
+        out.append((9, "stop", 9, "the owner stopped the work (%s): nothing starts, merges or goes live until he says go on" % stop))
     rel = json.loads(c.read(os.path.join(c.LIVE, "release.json")) or "{}")
     if rel.get("state") == "open":
         out.append((1, "release %s" % rel["n"], 9, "release %s went live at %s and is not closed: nothing else merges\n    -> look at the live "

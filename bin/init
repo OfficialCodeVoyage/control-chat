@@ -75,6 +75,8 @@ def look(root):
     here = run("git", "branch", "--show-current", cwd=root)
     branches = [b.strip() for b in run("git", "branch", "-a", "--format=%(refname:short)", cwd=root).splitlines()]
     main = head or next((b for b in ("main", "master") if b in branches), here or "main")
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$", main):  # it ends up in a command line
+        raise SystemExit("the main branch is called %r: rename it to plain letters first" % main)
     flows = {f: read(os.path.join(root, f)) for f in tracked if re.match(r"\.github/workflows/.*\.ya?ml$", f)}
     ci = [f for f, t in flows.items() if "pull_request" in t]
     info = json.loads((run("gh", "api", "repos/" + slug, timeout=20) if slug else "") or "{}")

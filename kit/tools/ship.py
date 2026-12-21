@@ -88,9 +88,11 @@ def merge(worker, outside="", protected=False, yes=""):
                                                  ', his yes: "%s"' % yes if yes else ""))
         c.say("%s is on %s (%s)." % (worker, c.conf("LINE"), new[:9]))
         for o in c.workers(("working", "asking", "ready")):
-            both = [f for f in files if o["worker"] != worker and o.get("kind") == "code" and c.matches(f, o.get("files", []))]
-            if both:
-                c.say("NOTE: %s works on %s too: tell it to take in the newest %s." % (o["worker"], ", ".join(both[:4]), c.conf("LINE")))
+            if o["kind"] == "code" and o.get("branch"):
+                both = c.clash(new, "refs/heads/" + o["branch"])
+                if both:
+                    c.say("CLASH AHEAD: %s changed %s too. Tell it now: ctl send %s \"%s has new work in %s: merge it into your branch before you go on, "
+                          "keep what both sides meant\"" % (o["worker"], ", ".join(both[:4]), o["worker"], c.conf("LINE"), ", ".join(both[:4])))
         if not c.conf("LIVE"):
             open_release(line, new, yes)
 
@@ -121,6 +123,8 @@ def try_merge(sha, message):
 def merge_local(d, sha, line, files):
     """Combine, check the combination, and only then move the line. The line never holds a state nobody checked."""
     worker = d["worker"]
+    if c.git_ok("merge-base", "--is-ancestor", sha, line):
+        return line  # an earlier run was cut after the line had moved
     merge_folder(line)
     both = try_merge(sha, "Merge %s: %s" % (worker, d["ready"]["line"][:200]))
     if both:
@@ -185,6 +189,8 @@ def green(p, worker=""):
 def merge_pr(d, sha, line, files):
     """GitHub merges, but only this commit, green, and with the newest line in it: two green requests can still break each other."""
     p = pull(d["ready"]["pr"])
+    if p["state"] == "MERGED" and p["headRefOid"] == sha:
+        return (p.get("mergeCommit") or {}).get("oid") or line  # an earlier run was cut after GitHub had merged
     if p["state"] != "OPEN" or p["isDraft"]:
         raise c.Stop("pull request %s is %s%s" % (p["number"], p["state"], ", a draft" if p["isDraft"] else ""), 2)
     if p["headRefOid"] != sha:
@@ -212,7 +218,7 @@ def merge_pr(d, sha, line, files):
 # ---------------------------------------------------------------- release
 def open_release(old, new, yes):
     n = "%02d" % (len(os.listdir(os.path.join(c.LIVE, "releases"))) + 1 if os.path.isdir(os.path.join(c.LIVE, "releases")) else 1)
-    r = rel() if rel().get("state") == "planned" else {"n": n, "old": old, "new": new}
+    r = rel() if rel().get("state") in ("planned", "going") else {"n": n, "old": old, "new": new}
     r.update(state="open", at=c.stamp(), words=yes)
     c.write(RELEASE, json.dumps(r, indent=1) + "\n")
     paper = os.path.join(c.LIVE, "releases", r["n"] + ".md")
@@ -264,10 +270,14 @@ def plan(_=""):
 
 def go(yes):
     r = rel()
-    if r.get("state") != "planned":
-        raise c.Stop("plan it first: ctl release plan", 2)
     if c.pr_style():
         c.git("fetch", "-q", "origin", c.conf("LIVE"))
+    if r.get("state") == "going":  # an earlier run was cut in the middle: look at what is live before doing anything twice
+        if c.git_ok("merge-base", "--is-ancestor", r["new"], live_ref()):
+            return open_release(r["old"], r["new"], yes or r.get("words", ""))
+        r["state"] = "planned"
+    if r.get("state") != "planned":
+        raise c.Stop("plan it first: ctl release plan", 2)
     if c.fresh_line() != r["new"] or c.sha(live_ref()) != r["old"]:
         raise c.Stop("something moved since the plan: run `ctl release plan` again and read it", 2)
     n = c.git("rev-list", "--count", "--first-parent", "%s..%s" % (r["old"], r["new"]))
@@ -282,18 +292,25 @@ def go(yes):
         if p["headRefOid"] != r["new"]:
             raise c.Stop("the request shows %s, planned was %s: plan again" % (p["headRefOid"][:9], r["new"][:9]), 2)
         green(p)
-        gh("pr", "merge", str(p["number"]), "--merge", "--match-head-commit", r["new"])
         r["pr"] = p["number"]
+        going(r, yes)
+        gh("pr", "merge", str(p["number"]), "--merge", "--match-head-commit", r["new"])
     else:
         if c.read(os.path.join(c.LIVE, ".checked")).strip() != r["new"]:
             merge_folder(r["new"])
             if check_folder(MERGE, "release " + r["n"], os.path.join(c.LIVE, "releases", r["n"] + "-check.log"))["rc"]:
                 raise c.Stop("RED: %s does not pass its check, so it does not go live" % r["new"][:9])
         c.git("tag", "-f", "before-release-" + r["n"], r["old"])
+        going(r, yes)
         move(c.conf("LIVE"), r["new"], r["old"])
-    c.write(RELEASE, json.dumps(r, indent=1) + "\n")
     after(r)
     open_release(r["old"], r["new"], yes)
+
+
+def going(r, yes):
+    """Written before the live branch moves, so that a run cut in the middle is seen and never repeated blindly."""
+    r.update(state="going", words=yes)
+    c.write(RELEASE, json.dumps(r, indent=1) + "\n")
 
 
 def after(r):

@@ -98,6 +98,14 @@ def pr_style():
     return conf("SHIP") == "pr"
 
 
+def clash(a, b):
+    """The files two commits would fight over if merged now. Touches no folder. A commit that is not there is an error, never "no clash"."""
+    if not sha(a) or not sha(b):
+        raise Stop("cannot compare %s with %s: one of them does not exist" % (a, b))
+    rc, out, _ = run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", a, b])
+    return out.splitlines()[1:] if rc == 1 else []
+
+
 def line_ref():
     """The line: the branch workers start from and land on. With pull requests it is GitHub's copy that counts."""
     return "origin/" + conf("LINE") if pr_style() else conf("LINE")
@@ -268,6 +276,13 @@ def control_only():
     if c.get("chat") != me:
         raise Stop("another chat is control since %s (%s; this one is %s). Change nothing here. If the owner told you to "
                    "take over, run `ctl takeover`." % (c.get("since"), c.get("chat"), me), 2)
+
+
+def not_stopped():
+    """The owner said stop: nothing new starts, merges or goes live until he says go on."""
+    words = read(os.path.join(LIVE, "STOP")).strip()
+    if words:
+        raise Stop("the owner stopped the work (%s). When he says go on: ctl go-on \"<his words>\"" % words, 4)
 
 
 def table(rows, head):

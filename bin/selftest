@@ -1,11 +1,12 @@
 #!/bin/bash
-# selftest: every tool against throwaway projects in a temp folder, without Orca, GitHub or a model. About 15 seconds.
-#   bin/selftest          both halves side by side, one line per check; exit 0 = all passed
-#   bin/selftest work     briefs, workers, merging, releases        bin/selftest watch    waking, heavy jobs, two projects, updates
+# selftest: every tool against throwaway projects in a temp folder, without Orca, GitHub or a model. About 10 seconds.
+#   bin/selftest           all parts side by side, one line per check; exit 0 = all passed
+#   bin/selftest <part>    work (set-up, briefs, the worker's side), merge, release, watch (waking, heavy jobs, two projects, updates)
 here="$(cd "$(dirname "$0")/.." && pwd)" || exit 2
 if [ $# = 0 ]; then
-  other="$(mktemp "${TMPDIR:-/tmp}/control-selftest-out.XXXXXX")" || exit 2; trap 'rm -f "$other"' EXIT
-  /bin/bash "$0" watch > "$other" 2>&1 & /bin/bash "$0" work; a=$?; wait $!; b=$?; cat "$other"; [ "$a$b" = 00 ]; exit $?
+  O="$(mktemp -d "${TMPDIR:-/tmp}/control-selftest-out.XXXXXX")" || exit 2; trap 'rm -rf "${O:?}"' EXIT; bad=0
+  for p in work merge release watch; do /bin/bash "$0" $p > "$O/$p" 2>&1 & eval "pid_$p=$!"; done
+  for p in work merge release watch; do eval "wait \$pid_$p" || bad=1; cat "$O/$p"; done; exit $bad
 fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/control-selftest.XXXXXX")" || exit 2
 T="$(cd "$T" && pwd -P)"; trap 'rm -rf "${T:?}"' EXIT
@@ -21,7 +22,7 @@ project() { # project <name>: a tiny repo with a check
   mkdir -p "$T/$1" && cd "$T/$1" && git init -q -b main . && printf 'a=1\nb=1\nc=1\n' > prices.txt && echo hello > page.txt
   printf '#!/bin/bash\n! grep -q BROKEN prices.txt page.txt\n' > check.sh
   printf '# rules\n' > CLAUDE.md; git add . && git commit -qm start; }
-setup() { sed -i.bak -e "s|^LAUNCHER=.*|LAUNCHER=$here/test/fake.py|" -e "s|^HEAVY_SCOPE=.*|HEAVY_SCOPE=project|" -e "s|^RISKY=.*|RISKY=pay/|" .control/control.conf && rm .control/control.conf.bak; }
+setup() { sed -i.bak -e "s|^LAUNCHER=.*|LAUNCHER=$here/test/fake.py|" -e "s|^HEAVY_SCOPE=.*|HEAVY_SCOPE=project|" -e "s|^RISKY=.*|RISKY=pay/|" -e "s|^MAX_WORKERS=.*|MAX_WORKERS=6|" .control/control.conf && rm .control/control.conf.bak; }
 brief() { # brief <worker> <files> [extra header line]
   "$C" new code "$1" >/dev/null || return 1
   cat > ".control/live/workers/$1/BRIEF.md" <<B
@@ -94,26 +95,30 @@ ok "answer" 0 "sent as" "$C" answer word "hi is right"
 ok "  and the question is gone" 0 "ball READY" "$C" next
 ok "  really gone" 1 - sh -c "'$C' next | grep -q ASKS"
 
+elif [ "$1" = merge ]; then
 # --- merging: files, review, conflict, red
+start shop; begin() { cd "$T/shop" && brief "$1" "$2" && "$C" launch "$1" >/dev/null; }
+finish() { work "$1" "$2" "$3" && "$C" check >/dev/null && "$C" ready "$1 done" >/dev/null; cd "$T/shop"; }
+begin ball prices.txt; begin word page.txt; finish ball prices.txt 's/a=1/a=2/'
 ok "merge" 0 "ball is on next" "$C" merge ball
 ok "the live branch did not move" 0 "a=1" git show main:prices.txt
 ok "the line did" 0 "a=2" git show next:prices.txt
 ok "close" 0 "is closed" "$C" close ball
 ok "  its folder is gone" 1 - test -e "$FAKE_HOME/shop/ball"
 ok "unfinished work is not closed" 1 "not closed" "$C" close word
-cd "$FAKE_HOME/shop/word" && "$C" check >/dev/null && "$C" ready "says hi" >/dev/null; cd "$T/shop"
-brief clash "prices.txt" && "$C" launch clash >/dev/null; brief late "x.txt, prices.md" && "$C" launch late >/dev/null
-work clash prices.txt 's/a=2/a=3/'; "$C" check >/dev/null; "$C" ready "three" >/dev/null
-work late prices.txt 's/a=2/a=9/'; "$C" check >/dev/null; "$C" ready "nine" >/dev/null; cd "$T/shop"
+finish word page.txt 's/hello/hi/'
+begin clash prices.txt; begin late "x.txt, prices.md"; begin slow more.md; finish clash prices.txt 's/a=2/a=3/'; finish late prices.txt 's/a=2/a=9/'
+work slow prices.txt 's/a=2/a=7/'; "$C" check >/dev/null; cd "$T/shop"
 ok "outside its files: refused" 2 "outside the files" "$C" merge late
-"$C" merge clash >/dev/null 2>&1; before=$(git rev-parse next)
+ok "a merge warns the ones it will clash with" 0 "CLASH AHEAD: slow changed prices.txt" "$C" merge clash
+cd "$FAKE_HOME/shop/slow"; ok "clashing work is not ready" 2 "clashes with the newest next in prices.txt" "$C" ready "seven"; cd "$T/shop"
+"$C" close slow --drop test >/dev/null; before=$(git rev-parse next)
 ok "conflict: named, sent back" 3 "CONFLICT in prices.txt" "$C" merge late --outside-ok "on purpose"
 ok "  and the line did not move" 0 "$before" git rev-parse next
 ok "  the worker gets a note" 0 "sent as" "$C" send late "merge next, keep both"
 cd "$FAKE_HOME/shop/late" && git merge -q next >/dev/null 2>&1; printf 'a=3\nb=9\nc=1\n' > prices.txt; git add prices.txt && git commit -qm "both" && "$C" check >/dev/null && "$C" ready "both" >/dev/null; cd "$T/shop"
 ok "  settled, it merges" 0 "late is on next" "$C" merge late --outside-ok "on purpose"
-brief payer "pay/" && "$C" close clash >/dev/null && "$C" close late >/dev/null; "$C" launch payer >/dev/null
-cd "$FAKE_HOME/shop/payer" && mkdir pay && echo 1 > pay/x && git add pay && git commit -qm pay && cp "$FAKE_HOME/../shop/.control/templates/report.md" "$T/shop/.control/live/workers/payer/REPORT.md" && "$C" check >/dev/null && "$C" ready "pays" >/dev/null; cd "$T/shop"
+begin payer "pay/"; cd "$FAKE_HOME/shop/payer" && mkdir pay && echo 1 > pay/x && git add pay && git commit -qm pay; printf '# done\nPROVEN\n-\n' > "$T/shop/.control/live/workers/payer/REPORT.md"; "$C" check >/dev/null; "$C" ready "pays" >/dev/null; cd "$T/shop"
 ok "risky files need a fresh reviewer" 2 "fresh reviewer" "$C" merge payer
 "$C" new review payer-review >/dev/null; sed -i.bak -e 's/^reviews:.*/reviews: payer/' -e 's/<that worker>/payer/' -e 's/^3\. .*/3. The sum./' .control/live/workers/payer-review/BRIEF.md
 ok "launch the reviewer" 0 "is working" "$C" launch payer-review
@@ -121,16 +126,26 @@ printf '# ok\nPROVEN: read\n-\n' > .control/live/workers/payer-review/REPORT.md;
 ok "a review needs a verdict" 2 "MERGE or FIX" "$C" ready "looks fine"
 ok "a review with one" 0 "Recorded" "$C" ready "MERGE: high 0, medium 0, low 0"; cd "$T/shop"
 ok "reviewed, it merges" 0 "payer is on next" "$C" merge payer
-"$C" close payer >/dev/null; "$C" close payer-review >/dev/null
-brief red "page.txt" && "$C" merge word >/dev/null && "$C" close word >/dev/null && "$C" launch red >/dev/null; sed -i.bak 's/^CHECK=.*/CHECK=! grep -q hi page.txt/' .control/control.conf
-work red page.txt 's/hi/hi there/'; "$C" check >/dev/null; ok "a failed check: not ready" 2 "has not passed" "$C" ready "there"; cd "$T/shop"
+
+elif [ "$1" = release ]; then
+start shop; begin() { cd "$T/shop" && brief "$1" "$2" && "$C" launch "$1" >/dev/null; }
+finish() { work "$1" "$2" "$3" && "$C" check >/dev/null && "$C" ready "$1 done" >/dev/null; cd "$T/shop"; }
+begin ball prices.txt; finish ball prices.txt 's/a=1/a=3/'; "$C" merge ball >/dev/null; begin red page.txt
+cd "$FAKE_HOME/shop/red"; sed -i.bak 's/^CHECK=.*/CHECK=! grep -q there page.txt/' "$T/shop/.control/control.conf"
+work red page.txt 's/hello/hi there/'; "$C" check >/dev/null; ok "a failed check: not ready" 2 "has not passed" "$C" ready "there"; cd "$T/shop"
 mv .control/control.conf.bak .control/control.conf; cd "$FAKE_HOME/shop/red" && "$C" check >/dev/null && "$C" ready "there" >/dev/null; cd "$T/shop"; sed -i.bak 's/^CHECK=.*/CHECK=false/' .control/control.conf
 ok "red together with the line: not merged" 1 "RED together" "$C" merge red; mv .control/control.conf.bak .control/control.conf
+ok "he says stop" 0 "Stopped" "$C" stop "wait a moment"
+ok "  nothing merges" 4 "the owner stopped the work" "$C" merge red
+ok "  go on" 0 "Going on" "$C" go-on "go on"
 
 # --- release and the way back
 ok "plan a release" 0 "Release 01, planned" "$C" release plan
 ok "it waits for the owner's yes" 4 "NEEDS THE OWNER'S YES" "$C" release go
 ok "  nothing went live" 0 "a=1" git show main:prices.txt
+sed -i.bak 's/"planned"/"going"/' .control/live/release.json; ok "a release cut in the middle: looked at, not repeated" 0 "Release 01 is live" "$C" release go --yes "ship it"
+ok "  (it had not gone live, so it went now)" 0 "a=3" git show main:prices.txt
+git update-ref refs/heads/keep main; git reset -q --hard before-release-01; printf '%s' "$(sed 's/"open"/"planned"/' .control/live/release.json)" > .control/live/release.json
 ok "release on his words" 0 "Release 01 is live" "$C" release go --yes "ship it"
 ok "  it is live" 0 "a=3" git show main:prices.txt
 ok "nothing merges while a release is open" 2 "is open" "$C" merge red
@@ -188,6 +203,7 @@ ok "  new text in" 0 "(new)" head -1 .control/WORKER-RULES.md
 ok "  own rule kept" 0 "our own rule" tail -1 .control/WORKER-RULES.md
 ok "  own settings kept" 0 "MAX_WORKERS=2" tail -1 .control/control.conf
 sed -i.bak '1s/.*/# ours/' .control/WORKER-RULES.md; cd "$K" && sed -i.bak '1s/.*/# theirs/' kit/WORKER-RULES.md && rm -f kit/*.bak && git commit -qam v3; cd "$T/third"
+cp .control/KIT.json k; sed -i.bak 's|"files": {|"files": {"../../out": "x",|' .control/KIT.json; ok "an update never leaves .control" 1 "outside .control" "$K/bin/update" "$T/third"; mv k .control/KIT.json
 ok "both changed one line: ours stays, theirs beside it" 1 "CLASH" "$K/bin/update" "$T/third"
 ok "  ours" 0 "# ours" head -1 .control/WORKER-RULES.md
 ok "  theirs" 0 "# theirs" head -1 .control/WORKER-RULES.md.new

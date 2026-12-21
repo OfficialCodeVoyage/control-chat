@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import time
 
@@ -19,7 +20,11 @@ def heavy(label, cmd, cwd=None, logfile=None, timeout=None):
         return subprocess.call(cmd, cwd=cwd)
     path = "/tmp/control-heavy-%d.lock" % os.getuid() if c.conf("HEAVY_SCOPE") == "laptop" else os.path.join(c.LIVE, ".heavy.lock")
     end, told = time.time() + 60 * int(c.conf("HEAVY_WAIT_MINUTES")), 0
-    with open(path, "a+") as f:
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)  # /tmp is open to all: never follow a link, never use a stranger's file
+    if os.fstat(fd).st_uid != os.getuid() or not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise c.Stop("%s is not this user's file: remove it, or set HEAVY_SCOPE=project" % path)
+    with os.fdopen(fd, "r+") as f:
         while True:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -31,6 +36,7 @@ def heavy(label, cmd, cwd=None, logfile=None, timeout=None):
                     c.say("waiting for another heavy job: " + (c.read(path).strip() or "unknown"))
                     told = time.time()
                 time.sleep(2)
+        f.seek(0)
         f.truncate(0)
         f.write("%s / %s, pid %d, since %s\n" % (c.conf("PROJECT"), label, os.getpid(), c.stamp()))
         f.flush()

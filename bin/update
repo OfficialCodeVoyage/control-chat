@@ -41,6 +41,9 @@ def main(argv):
     note = json.loads(init.read(os.path.join(target, "KIT.json")))
     clash = 0
     for name in sorted(set(init.kit_files(init.KIT)) | set(note["files"])):
+        inside = os.path.realpath(os.path.join(target, name)).startswith(os.path.realpath(target) + os.sep)
+        if not inside or os.path.isabs(name) or ".." in name.split("/"):
+            raise SystemExit("KIT.json names a file outside .control: %r. Nothing more was done; look at that file first." % name)
         new, old, was = os.path.join(init.KIT, name), os.path.join(target, name), note["files"].get(name)
         has = init.digest(old) if os.path.exists(old) else None
         want = init.digest(new) if os.path.exists(new) else None
