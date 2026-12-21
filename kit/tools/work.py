@@ -81,8 +81,9 @@ def brief_check(worker):
         for d in c.workers(("starting", "working", "asking", "ready")):
             if d["worker"] != worker and d.get("kind") == "code":
                 both = overlap(b["files"], d.get("files", []), tracked)
-                if both:
-                    bad.append("`%s` works on the same files (%s): give the job to it, split the files, or wait until it is merged"
+                if both and not b.get("overlap"):
+                    bad.append("`%s` works on the same files (%s): give the job to it, split the files, or wait until it is merged. "
+                               "The owner wants both at once? add the line `overlap: \"<his words>\"`"
                                % (d["worker"], ", ".join(both[:5])))
         shut = [f for f in b["files"] if c.matches(f, c.globs("PROTECTED"))]
         if shut and b.get("protected") != "yes":
@@ -131,7 +132,8 @@ def launch(worker):
     except c.Stop:
         c.change(worker, state="failed")
         raise
-    c.log("opened %s (%s, %s) on %s from %s" % (worker, b["kind"], b["model"], branch, base[:9]))
+    c.log("opened %s (%s, %s) on %s from %s%s" % (worker, b["kind"], b["model"], branch, base[:9],
+                                                 ", may share files on his words: " + b["overlap"] if b.get("overlap") else ""))
 
 
 def guard(path):

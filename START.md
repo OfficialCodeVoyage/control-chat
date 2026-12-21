@@ -26,6 +26,7 @@ Do steps 1 to 5 without asking; then ask once.
 2. **Look.** `KIT/bin/init . --dry-run` shows what it finds and proposes. Then read the project's own README, CLAUDE.md and checks as far as you need
    to settle its "not sure" list yourself. Only what really is his to decide stays open.
 3. **Put the kit in.** `KIT/bin/init .` (public or shared repo: add `--keep-out-of-git`). Read `.control/RUNBOOK.md` in full: from here on it is how you work.
+   Leave the code in `.control/tools/` unread: `ctl help` and what `ctl` answers are enough, and this chat has to last.
 4. **Make it true.** Correct `.control/control.conf` and `.control/PROJECT.md`: what the project is, what must never break, the lines `init` got wrong. Run
    the check once (`.control/ctl heavy check <the CHECK command>`): it must pass on the code as it is. It fails? Say so; no worker can prove
    anything until it is green, so that is the first job. No check at all: a small one is the first job.

@@ -21,4 +21,4 @@ minutes: 30
 ## Done
 - `ctl check` passes on the last commit.
 - <how the result is proven beyond the check: a command and its output, a picture looked at, a real request>
-- The report says what was proven and what was not. Then `ctl ready "<one line>"` and stop.
+- The report says what was proven and what was not. Then `ctl ready` with the result in one line, and stop.

@@ -63,13 +63,15 @@ def owed(open_ones):
         out.append((9, "stop", 9, "the owner stopped the work (%s): nothing starts, merges or goes live until he says go on" % stop))
     rel = json.loads(c.read(os.path.join(c.LIVE, "release.json")) or "{}")
     if rel.get("state") == "open":
-        out.append((1, "release %s" % rel["n"], 9, "release %s went live at %s and is not closed: nothing else merges\n    -> look at the live "
+        out.append((1, "release %s" % rel["n"], c.minutes_since(rel.get("at")), "release %s went live at %s and is not closed: nothing else merges\n    -> look at the live "
                     "product, then ctl release done \"<what you checked>\"" % (rel["n"], rel.get("at"))))
     return [x[1:] for x in sorted(out, key=lambda x: x[0])]
 
 
 def show(items):
-    c.write(os.path.join(c.LIVE, ".shown"), "\n".join(k for k, _, _ in items) + "\n")
+    """Say it, and remember it as seen, but only when control itself looks: anyone else's look must not silence its wake-up."""
+    if json.loads(c.read(os.path.join(c.LIVE, "CONTROL.json")) or "{}").get("chat") == c.launcher().me():
+        c.write(os.path.join(c.LIVE, ".shown"), "\n".join(k for k, _, _ in items) + "\n")
     c.say("\n".join("- " + t for _, _, t in items) if items else "Nothing waits for control.")
 
 
@@ -77,16 +79,23 @@ def next_():
     show(owed(picture()))
 
 
+def patience(key, text):
+    """Minutes an item may wait before it wakes control. READY and a stopped question: the app's own bell rings first. Merged, or a release
+    just out: control did that itself a moment ago and is surely going on with it. His stop: nothing to do."""
+    bell = 2 if c.launcher().BELL else 0
+    return {"merged": 5, "release": 10, "stop": 10**6}.get(key.split()[-1] if key.endswith("merged") else key.split()[0],
+                                                          bell if " ready " in key or "I STOPPED" in text else 0)
+
+
 def wake(minutes="60"):
-    """One background job. It ends, and so wakes control, when something new waits that `ctl next` has not shown yet, or when time is up.
-    READY and a stopped question are first left to the app's own bell for 90 s, so control is not woken twice for one thing."""
-    end, bell = time.time() + 60 * int(minutes), c.launcher().BELL
+    """One background job. It ends, and so wakes control, when something new waits that `ctl next` has not shown yet, or when time is up."""
+    end = time.time() + 60 * int(minutes)
     with c.lock("wake", wait=False):
         while True:
             try:
                 items = owed(picture())
                 shown = c.read(os.path.join(c.LIVE, ".shown")).splitlines()
-                fresh = [i for i in items if i[0] not in shown and not (bell and i[1] < 2 and (" ready" in i[0] or "I STOPPED" in i[2]))]
+                fresh = [i for i in items if i[0] not in shown and i[1] >= patience(i[0], i[2])]
                 if fresh or time.time() > end:
                     c.say("time is up; the whole list:" if not fresh else "new:")
                     show(items)

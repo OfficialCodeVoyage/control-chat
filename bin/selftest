@@ -1,12 +1,12 @@
 #!/bin/bash
 # selftest: every tool against throwaway projects in a temp folder, without Orca, GitHub or a model. About 10 seconds.
 #   bin/selftest           all parts side by side, one line per check; exit 0 = all passed
-#   bin/selftest <part>    work (set-up, briefs, the worker's side), merge, release, watch (waking, heavy jobs, two projects, updates)
+#   bin/selftest <part>    work (set-up, briefs, the worker's side), merge, release, pr (GitHub style), watch (waking, heavy jobs, two projects, updates)
 here="$(cd "$(dirname "$0")/.." && pwd)" || exit 2
 if [ $# = 0 ]; then
   O="$(mktemp -d "${TMPDIR:-/tmp}/control-selftest-out.XXXXXX")" || exit 2; trap 'rm -rf "${O:?}"' EXIT; bad=0
-  for p in work merge release watch; do /bin/bash "$0" $p > "$O/$p" 2>&1 & eval "pid_$p=$!"; done
-  for p in work merge release watch; do eval "wait \$pid_$p" || bad=1; cat "$O/$p"; done; exit $bad
+  for p in work merge release pr watch; do /bin/bash "$0" $p > "$O/$p" 2>&1 & eval "pid_$p=$!"; done
+  for p in work merge release pr watch; do eval "wait \$pid_$p" || bad=1; cat "$O/$p"; done; exit $bad
 fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/control-selftest.XXXXXX")" || exit 2
 T="$(cd "$T" && pwd -P)"; trap 'rm -rf "${T:?}"' EXIT
@@ -68,6 +68,7 @@ ok "doctor is content" 0 "0 to fix" "$C" doctor
 
 # --- briefs
 "$C" new code empty >/dev/null; ok "an unfilled brief is refused" 2 "still to fill in" "$C" brief-check empty
+ok "the templates' own closing lines pass the check" 1 - grep -rnE 'ctl ready "<' "$here/kit/templates"
 brief rules "CLAUDE.md"; ok "a brief on protected files is refused" 2 "only control changes" "$C" brief-check rules
 brief ball "prices.txt"; ok "a good brief" 0 "BRIEF OK" "$C" brief-check ball
 ok "launch" 0 "ball is working" "$C" launch ball
@@ -75,6 +76,7 @@ ok "the worker gets its three files to read" 0 "WORKER-RULES.md" cat .control/li
 ok "the worker's folder refuses a push" 0 "git push" cat "$FAKE_HOME/shop/ball/.claude/settings.local.json"
 brief ball2 "prices.txt"; ok "two workers on one file: refused" 2 "works on the same files" "$C" launch ball2
 sed -i.bak 's/^files: .*/files: prices.*, page.txt/' .control/live/workers/ball2/BRIEF.md; ok "  also through a pattern" 2 "same files" "$C" brief-check ball2
+brief ball3 "prices.txt" 'overlap: "both at once, I know it clashes"'; ok "  unless the owner asked for it" 0 "BRIEF OK" "$C" brief-check ball3
 brief word "page.txt"; ok "a second worker beside it" 0 "word is working" "$C" launch word
 
 # --- the worker's side
@@ -153,6 +155,38 @@ ok "take it back" 0 "taken back" "$C" release back --yes "take it back"
 ok "  the old state is live" 0 "a=1" git show main:prices.txt
 ok "  nothing was rewritten" 0 - git merge-base --is-ancestor before-release-01 main
 
+elif [ "$1" = pr ]; then
+# --- the GitHub style: pull requests, a check to wait for, a branch that is live
+export GH_BARE="$T/github.git"; mkdir "$T/bin"; ln -s "$here/test/gh" "$T/bin/gh"; export PATH="$T/bin:$PATH"
+project shop && git clone -q --bare "$T/shop" "$GH_BARE" && git remote add origin "$GH_BARE" && git push -q origin main main:production && git fetch -q
+"$here/bin/init" "$T/shop" >/dev/null && setup && sed -i.bak -e 's/^SHIP=.*/SHIP=pr/' -e 's/^LINE=.*/LINE=main/' -e 's/^LIVE=.*/LIVE=production/' -e 's/^CI_CHECK=.*/CI_CHECK=ci/' -e 's/^WAY_BACK=.*/WAY_BACK=host rollback/' .control/control.conf && rm .control/control.conf.bak
+git add .control && git commit -qm kit && git push -q origin main; C="$T/shop/.control/ctl"; P=shop; "$C" takeover >/dev/null
+begin() { cd "$T/shop" && brief "$1" "$2" && "$C" launch "$1" >/dev/null; }
+begin ball prices.txt; begin word page.txt; work ball prices.txt 's/a=1/a=2/'; "$C" check >/dev/null
+ok "no pull request: not ready" 2 "no open pull request" "$C" ready "ball costs 2"
+git push -q origin ball && gh pr create --base main --head ball; echo more >> prices.txt; git commit -qam more; "$C" check >/dev/null
+ok "a commit GitHub has not seen: not ready" 2 "push it" "$C" ready "ball costs 2"; git push -q origin ball
+ok "pushed: ready" 0 "Recorded" "$C" ready "ball costs 2"
+work word page.txt 's/hello/hi/'; "$C" check >/dev/null; git push -q origin word && gh pr create --base main --head word; "$C" ready "says hi" >/dev/null; cd "$T/shop"
+ok "GitHub still checks: wait" 75 "still runs: ci" "$C" merge ball; gh pr checks 1 FAILURE
+ok "red on GitHub: sent back" 1 "RED on GitHub: ci" "$C" merge ball; gh pr checks 1 SUCCESS
+ok "green: merged" 0 "ball is on main" "$C" merge ball
+ok "  on GitHub" 0 "a=2" git -C "$GH_BARE" show main:prices.txt
+gh pr checks 2 SUCCESS; ok "the second one takes in the new line first" 75 "went into the pull request first" "$C" merge word
+ok "  and is checked again" 75 "still runs" "$C" merge word; gh pr checks 2 SUCCESS
+ok "  then merged" 0 "word is on main" "$C" merge word
+ok "  both are there" 0 "a=2" git -C "$GH_BARE" show main:prices.txt
+ok "squashed work closes without force" 0 "is closed" "$C" close word
+ok "plan a release" 0 "Release 01, planned" "$C" release plan
+ok "it waits for his yes" 4 "NEEDS THE OWNER'S YES" "$C" release go
+ok "it opens the release request" 75 "GitHub checks it" "$C" release go --yes "yes"; gh pr checks 3 SUCCESS
+ok "  nothing is live yet" 0 "a=1" git -C "$GH_BARE" show production:prices.txt
+ok "release" 0 "Release 01 is live" "$C" release go --yes "yes"
+ok "  it is live" 0 "a=2" git -C "$GH_BARE" show production:prices.txt
+ok "the way back is said, not guessed" 0 "host rollback" "$C" release back
+ok "closed with what was seen" 0 - "$C" release done "opened the page, price is 2"
+ok "nothing left to release" 2 "nothing to release" "$C" release plan
+
 else
 # --- watching
 start shop
@@ -172,7 +206,7 @@ E2
 }
 L="$T/shop/.control/live"
 fake "$L" watch working "x"; ok "a stuck worker wakes control" 0 "no sign of life for 30 min" "$C" wake 1
-fake "$L" watch idle "I am done, I think"; ok "a worker that stopped without ready" 0 "without READY" "$C" wake 1
+fake "$L" watch idle "I am done, I think"; FAKE_CHAT=somebody "$C" status >/dev/null; ok "a worker that stopped without ready, though somebody else looked first" 0 "without READY" "$C" wake 1
 fake "$L" watch idle "You've hit your usage limit"; ok "a notice on the screen: press nothing" 0 "Press nothing" "$C" wake 1
 fake "$L" watch gone ""; ok "a chat that is gone" 0 "ctl restart watch" "$C" wake 1
 ok "restart it in its folder" 0 "is working" "$C" restart watch

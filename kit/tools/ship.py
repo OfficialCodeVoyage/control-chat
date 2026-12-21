@@ -255,8 +255,8 @@ def plan(_=""):
     if c.pr_style():
         c.git("fetch", "-q", "origin", c.conf("LIVE"))
     new, old = c.fresh_line(), c.sha(live_ref())
-    if new == old:
-        raise c.Stop("nothing to release: %s and %s are the same" % (c.conf("LINE"), c.conf("LIVE")), 2)
+    if c.git_ok("merge-base", "--is-ancestor", new, old):
+        raise c.Stop("nothing to release: everything on %s is on %s" % (c.conf("LINE"), c.conf("LIVE")), 2)
     if not c.git_ok("merge-base", "--is-ancestor", old, new) and not c.pr_style():
         raise c.Stop("%s has commits that %s lacks: merge %s into %s first" % (c.conf("LIVE"), c.conf("LINE"), c.conf("LIVE"), c.conf("LINE")))
     os.makedirs(os.path.join(c.LIVE, "releases"), exist_ok=True)

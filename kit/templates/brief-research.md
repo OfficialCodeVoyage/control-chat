@@ -14,4 +14,4 @@ minutes: 30
 - Nothing in the project changes; no commit. Web requests never name the owner, his projects or his customers.
 
 ## Done
-- The report: the answer in the first three lines, your recommendation, the table behind it, what is not known. Then `ctl ready "<the answer in one line>"` and stop.
+- The report: the answer in the first three lines, your recommendation, the table behind it, what is not known. Then `ctl ready` with the answer in one line, and stop.

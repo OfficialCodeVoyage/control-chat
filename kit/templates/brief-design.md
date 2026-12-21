@@ -18,4 +18,4 @@ minutes: 45
 - No product code before the owner has picked. Files go into the folder of your brief, not into the project.
 
 ## Done
-- The report: at most three variants, each with its picture's path and one line on what it gives up; your pick first. Then `ctl ready "<your pick in one line>"` and stop.
+- The report: at most three variants, each with its picture's path and one line on what it gives up; your pick first. Then `ctl ready` with your pick in one line, and stop.

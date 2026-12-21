@@ -1,0 +1,56 @@
+#!/usr/bin/python3
+"""A stand-in for `gh` in bin/selftest: one pull request file, and real merges in the bare repo that plays GitHub ($GH_BARE)."""
+import json
+import os
+import subprocess
+import sys
+
+BARE, FILE = os.environ["GH_BARE"], os.environ["GH_BARE"] + "/prs.json"
+a = sys.argv[1:]
+
+
+def git(*args):
+    return subprocess.run(("git", "-C", BARE) + args, stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout.strip()
+
+
+def flag(name):
+    return a[a.index(name) + 1] if name in a else ""
+
+
+def merged(ours, theirs, parents, text):
+    p = subprocess.run(["git", "-C", BARE, "merge-tree", "--write-tree", ours, theirs], stdout=subprocess.PIPE, universal_newlines=True)
+    if p.returncode:
+        sys.exit("merge conflict")
+    return git("commit-tree", p.stdout.split("\n")[0], *[x for s in parents for x in ("-p", s)], "-m", text)
+
+
+prs = json.load(open(FILE)) if os.path.exists(FILE) else []
+if a[:2] == ["auth", "status"]:
+    sys.exit(0)
+if a[0] == "api":
+    print("{}")
+elif a[:2] == ["pr", "create"]:
+    prs.append({"number": len(prs) + 1, "head": flag("--head"), "baseRefName": flag("--base"), "state": "OPEN", "isDraft": False, "checks": "PENDING", "url": "u"})
+elif a[:2] == ["pr", "list"]:
+    print(json.dumps([p for p in prs if p["state"] == "OPEN" and p["baseRefName"] == flag("--base")]))
+else:
+    found = [p for p in prs if a[2] in (str(p["number"]), p["head"])]
+    if not found:
+        sys.exit("no pull requests found")
+    p = found[-1]
+    head = p.get("was") or git("rev-parse", p["head"])
+    if a[1] == "view":
+        print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[{"name": "ci", "conclusion": p["checks"] if p["checks"] != "PENDING" else ""}])))
+    elif a[1] == "update-branch":
+        git("update-ref", "refs/heads/" + p["head"], merged(head, p["baseRefName"], [head, git("rev-parse", p["baseRefName"])], "Update branch"))
+        p["checks"] = "PENDING"
+    elif a[1] == "merge":
+        if flag("--match-head-commit") != head:
+            sys.exit("head moved")
+        base = git("rev-parse", p["baseRefName"])
+        new = merged(base, head, [base] if "--squash" in a else [base, head], "PR %d" % p["number"])
+        git("update-ref", "refs/heads/" + p["baseRefName"], new)
+        p.update(state="MERGED", was=head, mergeCommit={"oid": new})
+    elif a[1] == "checks":  # only here: the test decides what GitHub's check says
+        p["checks"] = a[3]
+json.dump(prs, open(FILE, "w"))
