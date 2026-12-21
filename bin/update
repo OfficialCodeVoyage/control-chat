@@ -1,0 +1,91 @@
+#!/usr/bin/python3
+"""update: bring one project's .control up to this version of the kit. Its own changes stay.
+
+    bin/update <project folder> [--dry-run]
+
+Per kit file: the project never changed it -> the new one comes in. The project changed it and the kit did not -> it stays. Both changed
+it -> the two are merged; where they clash, the project's file stays as it is and the new one lies beside it as <file>.new, for the
+control chat to settle. control.conf, PROJECT.md and live/ are the project's: never touched.
+"""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+_l = importlib.machinery.SourceFileLoader("init", os.path.join(HERE, "init"))
+init = importlib.util.module_from_spec(importlib.util.spec_from_loader("init", _l))
+_l.exec_module(init)
+
+
+def as_delivered(commit, name, was):
+    """The file as this project got it, from the kit's own history; None when that version is not there."""
+    p = subprocess.run(["git", "show", "%s:kit/%s" % (commit, name)], cwd=init.HOME, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return p.stdout if p.returncode == 0 and hashlib.sha256(p.stdout).hexdigest() == was else None
+
+
+def main(argv):
+    dry = "--dry-run" in argv
+    where = [a for a in argv if not a.startswith("--")]
+    top = init.run("git", "worktree", "list", "--porcelain", cwd=os.path.expanduser(where[0])).split("\n")[0][9:] if len(where) == 1 else ""
+    target = os.path.join(top, ".control")
+    if not top or not os.path.exists(os.path.join(target, "KIT.json")):
+        print(__doc__ if not top else "%s has no kit yet: bin/init %s" % (top, top))
+        return 2
+    note = json.loads(init.read(os.path.join(target, "KIT.json")))
+    clash = 0
+    for name in sorted(set(init.kit_files(init.KIT)) | set(note["files"])):
+        new, old, was = os.path.join(init.KIT, name), os.path.join(target, name), note["files"].get(name)
+        has = init.digest(old) if os.path.exists(old) else None
+        want = init.digest(new) if os.path.exists(new) else None
+        if has == want or was == want and has:
+            continue  # the same already, or changed only by the project
+        if want is None:
+            word = "gone from the kit" if has == was else "gone from the kit, kept: this project changed it"
+            if has == was and not dry:
+                os.remove(old)
+        elif has is None and was == want:
+            word = "removed by this project, stays away"
+        elif has is None or has == was:
+            word = "new" if has is None else "updated"
+            if not dry:
+                os.makedirs(os.path.dirname(old), exist_ok=True)
+                shutil.copy2(new, old)
+        else:
+            base = as_delivered(note["commit"], name, was)
+            with tempfile.TemporaryDirectory() as t:
+                b = os.path.join(t, "base")
+                with open(b, "wb") as f:
+                    f.write(base or b"")
+                p = subprocess.run(["git", "merge-file", "-p", old, b, new], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if base is not None and p.returncode == 0:
+                word = "updated, this project's changes kept"
+                if not dry:
+                    with open(old, "wb") as f:
+                        f.write(p.stdout)
+            else:
+                word, clash = "CLASH: yours stays, the new one is %s.new: settle it and delete the .new" % name, clash + 1
+                if not dry:
+                    shutil.copy2(new, old + ".new")
+        print("%-28s %s" % (name, word))
+    keys = {l.split("=")[0] for l in init.read(os.path.join(init.KIT, "templates", "control.conf")).splitlines() if "=" in l and l[0].isalpha()}
+    mine = {l.split("=")[0] for l in init.read(os.path.join(target, "control.conf")).splitlines() if "=" in l and l[0].isalpha()}
+    if keys - mine:
+        print("new settings you can add to control.conf (see templates/control.conf): " + ", ".join(sorted(keys - mine)))
+    if not dry:
+        init.stamp_kit(target)
+        with open(os.path.join(target, "live", "kit-source"), "w") as f:
+            f.write(init.HOME + "\n")
+    print("%s%s is at kit %s now%s" % ("dry run: nothing written. " if dry else "", top, init.run("git", "log", "-1", "--format=%h", "--", "kit", cwd=init.HOME),
+                                      ", %d to settle" % clash if clash else ""))
+    return 1 if clash else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,19 @@
+all *ctl merge*
+all *ctl release*
+all *ctl launch*
+all *ctl close*
+all *ctl takeover*
+all gh pr merge*
+all git push --force*
+all git push -f*
+all git push * --force*
+all git update-ref*
+all git worktree remove*
+all git stash*
+all vercel --prod*
+all vercel promote*
+local git push*
+pr git push origin {line}*
+pr git push * HEAD:{line}*
+pr git push origin {live}*
+pr git push * *:{live}*

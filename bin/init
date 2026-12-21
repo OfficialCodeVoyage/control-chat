@@ -1,0 +1,243 @@
+#!/usr/bin/python3
+"""init: put this kit into one project, as <project>/.control. Nothing is written outside that folder.
+
+    bin/init <project folder>                 look at the project, copy the kit in, propose the settings
+    bin/init <project folder> --dry-run       only show what it would propose
+    bin/init <project folder> --keep-out-of-git   for a public or shared repo: .control stays on this Mac only
+
+It decides nothing for good: every setting lands in .control/control.conf and .control/PROJECT.md, and what it is not sure of is
+listed at the end for the control chat to settle.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KIT = os.path.join(HOME, "kit")
+MINE = ("control.conf", "PROJECT.md")  # the project's own files: an update never touches them
+
+
+def run(*cmd, cwd=None, timeout=40):
+    try:
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, universal_newlines=True)
+        return p.stdout.strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def read(path):
+    try:
+        return open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+
+
+def kit_files(base):
+    """The kit's own files under a folder, as relative paths."""
+    out = []
+    for d, dirs, files in os.walk(base):
+        dirs[:] = [x for x in dirs if x not in ("live", "__pycache__")]
+        out += [os.path.relpath(os.path.join(d, f), base) for f in files if f not in (".DS_Store", "KIT.json")]
+    return sorted(f for f in out if f not in MINE)
+
+
+def digest(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def stamp_kit(target):
+    """KIT.json: which version this is, and each file as it was delivered, so an update can tell the project's changes from ours."""
+    note = {"source": run("git", "remote", "get-url", "origin", cwd=HOME), "commit": run("git", "log", "-1", "--format=%H", "--", "kit", cwd=HOME),
+            "files": {f: digest(os.path.join(KIT, f)) for f in kit_files(KIT)}}
+    with open(os.path.join(target, "KIT.json"), "w") as f:
+        f.write(json.dumps(note, indent=1, sort_keys=True) + "\n")
+
+
+# ---------------------------------------------------------------- looking at the project
+def look(root):
+    """(settings, facts, unsure). Reads files, git and, for a GitHub project, GitHub's own settings of that project."""
+    s, facts, unsure = {}, [], []
+
+    def has(*names):
+        return next((n for n in names if os.path.exists(os.path.join(root, n))), "")
+    tracked = run("git", "ls-files", cwd=root).splitlines()
+    name = os.path.basename(root)
+    s["PROJECT"] = re.sub(r"[^A-Za-z0-9._-]", "-", name)
+
+    # how it ships
+    url = run("git", "remote", "get-url", "origin", cwd=root)
+    slug = (re.search(r"github\.com[:/](.+?/.+?)(?:\.git)?$", url) or [None, ""])[1]
+    head = run("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=root).replace("origin/", "")
+    here = run("git", "branch", "--show-current", cwd=root)
+    branches = [b.strip() for b in run("git", "branch", "-a", "--format=%(refname:short)", cwd=root).splitlines()]
+    main = head or next((b for b in ("main", "master") if b in branches), here or "main")
+    flows = {f: read(os.path.join(root, f)) for f in tracked if re.match(r"\.github/workflows/.*\.ya?ml$", f)}
+    ci = [f for f, t in flows.items() if "pull_request" in t]
+    info = json.loads((run("gh", "api", "repos/" + slug, timeout=20) if slug else "") or "{}")
+    if slug and ci:
+        s["SHIP"], s["LINE"] = "pr", main
+        live = next((b for b in ("production", "prod", "release", "live", "stable") if "origin/" + b in branches), "")
+        s["LIVE"] = live
+        rules = json.loads(run("gh", "api", "repos/%s/rules/branches/%s" % (slug, main), timeout=20) or "[]")
+        checks = [k["context"] for r in rules if isinstance(r, dict) and r.get("type") == "required_status_checks"
+                  for k in r["parameters"].get("required_status_checks", [])]
+        jobs = [j for t in flows.values() for j in re.findall(r"^  ([\w-]*(?:success|required|gate)[\w-]*):", t, re.M)]
+        s["CI_CHECK"] = checks[0] if checks else jobs[0] if jobs else ""
+        s["MERGE_METHOD"] = "squash" if info.get("allow_squash_merge", True) else "merge"
+        s["NEEDS_YES"] = "release"
+        facts.append("ships by pull request to `%s` on GitHub (%s), checks: %s" % (main, "private" if info.get("private", True) else "PUBLIC", ", ".join(ci)))
+        facts.append("the check a merge waits for: %s" % (s["CI_CHECK"] or "none required by GitHub, so all of them") + (" (required by GitHub)" if checks else ""))
+        if len(checks) > 1:
+            unsure.append("GitHub requires several checks (%s); CI_CHECK holds one" % ", ".join(checks))
+        if not live:
+            unsure.append("no live branch found: does a merge to `%s` go live by itself? Then leave LIVE empty (each merge is a release). Else name the branch" % main)
+    else:
+        s.update(SHIP="local", LINE="next", LIVE=main, NEEDS_YES="release,back")
+        facts.append("ships on this Mac: finished work is combined on `next`, `%s` moves only at a release" % main)
+        if slug:
+            s["RELEASE_CMD"] = "git push origin %s" % main
+            unsure.append("the project is on GitHub without checks on pull requests: a release also pushes `%s` (RELEASE_CMD). Right?" % main)
+    if info and not info.get("private", True):
+        unsure.append("this repo is PUBLIC: .control would be visible to everyone. Use --keep-out-of-git if that is not wanted")
+
+    # what it is made of, and how it is checked
+    checks, build, setup = [], "", []
+    pkg = json.loads(read(os.path.join(root, "package.json")) or "{}")
+    if pkg:
+        tool, install = {"pnpm-lock.yaml": ("pnpm", "pnpm install --frozen-lockfile"), "yarn.lock": ("yarn", "yarn install --immutable"),
+                         "bun.lockb": ("bun", "bun install"), "bun.lock": ("bun", "bun install")}.get(
+                             has("pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock"), ("npm", "npm ci --no-audit --no-fund" if has("package-lock.json") else "npm install"))
+        scripts = pkg.get("scripts", {})
+        checks = ["%s run %s" % (tool, "verify")] if "verify" in scripts else ["%s run %s" % (tool, x) for x in ("lint", "typecheck", "type-check", "check") if x in scripts]
+        tests = next((x for x in ("test:unit", "test") if x in scripts and "no test specified" not in scripts[x]), "")
+        if tests and s["SHIP"] == "local":
+            checks.append("%s run %s" % (tool, tests))
+        elif tests:
+            facts.append("tests: `%s run %s` (GitHub runs them; a worker runs only the related ones)" % (tool, tests))
+        build = "%s run build" % tool if "build" in scripts else ""
+        setup.append('[ -d node_modules ] || cp -cR "$MAIN/node_modules" node_modules 2>/dev/null || %s' % install)
+        deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+        facts.append("JavaScript, %s: %s" % (tool, ", ".join("%s %s" % (d, deps[d]) for d in ("next", "react", "vue", "svelte", "expo", "electron", "express", "typescript") if d in deps) or "plain"))
+    makefile = read(os.path.join(root, "Makefile"))
+    for cond, what, check in (
+            (has("pyproject.toml", "setup.py", "requirements.txt"), "Python", "python3 -m pytest -q" if re.search(r"pytest", read(os.path.join(root, "pyproject.toml")) + read(os.path.join(root, "requirements.txt"))) else ""),
+            (has("Cargo.toml"), "Rust", "cargo test"), (has("go.mod"), "Go", "go vet ./... && go test ./..."),
+            (has("Package.swift"), "Swift package", "swift test"),
+            (has("ProjectSettings/ProjectVersion.txt"), "Unity " + (re.search(r"m_EditorVersion: (\S+)", read(os.path.join(root, "ProjectSettings/ProjectVersion.txt"))) or ["", ""])[1], ""),
+            (any(f.endswith(".pbxproj") for f in tracked), "Xcode project", "")):
+        if cond:
+            facts.append(what.strip())
+            checks += [check] if check else []
+    if not checks:
+        own = has("check.sh", "scripts/check.sh", "Tools/agent/gate.sh", "test.sh")
+        target = re.search(r"^(check|test|lint):", makefile, re.M)
+        checks = ["bash " + own] if own else ["make " + target.group(1)] if target else []
+    if checks:
+        s["CHECK"] = " && ".join(checks)
+    else:
+        unsure.append("no check found: nothing can be proven without one. Set CHECK in control.conf (even a small script)")
+    s["BUILD"] = build
+    wanted = [x.strip() for x in read(os.path.join(root, ".worktreeinclude")).splitlines() if x.strip() and not x.startswith("#")]
+    for f in wanted or [x for x in (".env.local", ".env") if has(x) and x not in tracked]:
+        if re.match(r"^[\w./-]+$", f):
+            setup.append('[ -e "%s" ] || { mkdir -p "%s"; cp "$MAIN/%s" "%s"; }' % (f, os.path.dirname(f) or ".", f, f))
+    if any(".env" in x for x in setup):
+        facts.append("workers get a copy of the local env file (never printed, never committed)")
+        if not wanted:
+            unsure.append("a new worker folder gets a copy of your env file: fine? If it holds LIVE keys, take that out of WORKER_SETUP")
+    s["WORKER_SETUP"] = "; ".join(setup)
+
+    # where it runs
+    host = next((h for f, h in ((".vercel", "Vercel"), ("vercel.json", "Vercel"), ("netlify.toml", "Netlify"), ("fly.toml", "Fly"), ("render.yaml", "Render"),
+                                ("wrangler.toml", "Cloudflare"), ("eas.json", "Expo"), ("Dockerfile", "a container")) if has(f)), "")
+    if host:
+        facts.append("runs on " + host)
+    if host == "Vercel":
+        s["WAY_BACK"] = "vercel rollback <address of the build that was live before; write it down before the release: vercel ls --prod>"
+    elif s["SHIP"] == "pr":
+        unsure.append("WAY_BACK is empty: how does the last good version come back within minutes?")
+    if s["SHIP"] == "pr" or host:
+        unsure.append("LIVE_CHECK is empty: which address answers 200 when the product is healthy?")
+
+    # what needs care
+    risky = sorted({"%s/" % m.group(1) for f in tracked for m in [re.match(
+        r"(?i)((?:[^/]+/)*(?:billing|payments?|stripe|checkout|auth|login|security|migrations|crypto|permissions|save|economy))/", f)] if m
+        and not re.search(r"(?i)(^|/)(docs?|tests?|__tests__|__mocks__|messages|public|node_modules|\.\w+)/", f)}, key=len)
+    risky = [r for r in risky if not any(r != q and r.startswith(q) for q in risky)][:14]
+    s["RISKY"] = ", ".join(risky)
+    s["PROTECTED"] = ", ".join([".control/", ".claude/", "CLAUDE.md", "AGENTS.md", ".github/workflows/"] + ([".planning/STATE.md"] if ".planning/STATE.md" in tracked else []))
+    if ".claude/bearings.json" in tracked or has("CLAUDE.md"):
+        facts.append("has its own rules for agents (CLAUDE.md%s): workers load them by themselves" % (", .claude/rules/" if has(".claude/rules") else ""))
+    else:
+        unsure.append("no CLAUDE.md: set the project's base up first with the project foundation (new-project-foundation, one prompt), or go on without")
+    for f, t in ((".claude/guard-push.json", "a push guard"), (".husky", "commit hooks"), (".pre-commit-config.yaml", "commit hooks")):
+        if has(f):
+            facts.append("has %s (%s): never go round it" % (t, f))
+    return s, facts, unsure
+
+
+def filled(name, s, facts, unsure):
+    text = read(os.path.join(KIT, "templates", name))
+    if name == "control.conf":
+        return re.sub(r"^([A-Z_]+)=(.*)$", lambda m: "%s=%s" % (m.group(1), s[m.group(1)]) if m.group(1) in s else m.group(0), text, flags=re.M)
+    back = s.get("WAY_BACK") or ("ctl release back" if s["SHIP"] == "local" else "NOT SET")
+    how = "Pull request to `%s`; %s" % (s["LINE"], "a release moves `%s`" % s["LIVE"] if s["LIVE"] else "a merge goes live by itself") if s["SHIP"] == "pr" else \
+        "Work is combined and checked on `%s`; a release moves `%s`" % (s["LINE"], s["LIVE"])
+    for k, v in (("{project}", s["PROJECT"]), ("{facts}", "\n".join("- " + f for f in facts)), ("{how}", how), ("{back}", back),
+                 ("{unsure}", "\n".join("- [ ] " + u for u in unsure) or "- nothing"), ("{check}", s.get("CHECK") or "NOT SET"), ("{build}", s.get("BUILD") or "none")):
+        text = text.replace(k, v)
+    return text
+
+
+def main(argv):
+    flags = [a for a in argv if a.startswith("--")]
+    where = [a for a in argv if not a.startswith("--")]
+    if len(where) != 1 or set(flags) - {"--dry-run", "--keep-out-of-git"}:
+        print(__doc__)
+        return 2
+    top = run("git", "worktree", "list", "--porcelain", cwd=os.path.expanduser(where[0])).split("\n")[0][9:]
+    if not top:
+        print("%s is no git repository. New project? `git init -b main` and one first commit, then run this again." % where[0])
+        return 2
+    if not run("git", "rev-parse", "HEAD", cwd=top):
+        print("%s has no commit yet: make a first one, then run this again." % top)
+        return 2
+    target = os.path.join(top, ".control")
+    if os.path.exists(target):
+        print("%s exists already. A newer version of the kit: bin/update %s" % (target, top))
+        return 2
+    s, facts, unsure = look(top)
+    print("%s\n\nWhat I found:\n%s\n\nSettings I propose:" % (top, "\n".join("- " + f for f in facts)))
+    print("\n".join("  %s=%s" % (k, v) for k, v in s.items() if v))
+    print("\nNot sure, to settle:\n" + ("\n".join("- " + u for u in unsure) or "- nothing"))
+    if "--dry-run" in flags:
+        print("\nDry run: nothing was written.")
+        return 0
+    for f in kit_files(KIT):
+        os.makedirs(os.path.dirname(os.path.join(target, f)), exist_ok=True)
+        shutil.copy2(os.path.join(KIT, f), os.path.join(target, f))
+    for f in MINE:
+        with open(os.path.join(target, f), "w", encoding="utf-8") as out:
+            out.write(filled(f, s, facts, unsure))
+    stamp_kit(target)
+    os.makedirs(os.path.join(target, "live"), exist_ok=True)
+    with open(os.path.join(target, "live", ".gitignore"), "w") as f:
+        f.write("*\n")
+    with open(os.path.join(target, "live", "kit-source"), "w") as f:
+        f.write(HOME + "\n")
+    shutil.copy2(os.path.join(KIT, "templates", "STATE.md"), os.path.join(target, "live", "STATE.md"))
+    if "--keep-out-of-git" in flags:
+        path = run("git", "rev-parse", "--path-format=absolute", "--git-path", "info/exclude", cwd=top)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write("/.control/\n")
+    print("\nWritten: %s\nNext: read .control/RUNBOOK.md, settle the list above in .control/control.conf and .control/PROJECT.md." % target)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

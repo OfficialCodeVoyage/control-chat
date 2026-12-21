@@ -1,0 +1,5 @@
+#!/bin/bash
+# ctl: this project's control tools. `ctl help` lists the commands. Runs on stock macOS (bash 3.2, /usr/bin/python3).
+here="$(cd "$(dirname "$0")" && pwd)" || exit 2
+py=/usr/bin/python3; [ -x "$py" ] || py=python3
+exec "$py" -B "$here/tools/ctl.py" "$@"
