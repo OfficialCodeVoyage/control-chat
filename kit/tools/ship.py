@@ -347,9 +347,11 @@ def back(yes):
     need_yes("back", "Release %s is taken back: the product returns to the state before it." % r["n"], yes)
     branch = c.conf("LIVE") or c.conf("LINE")
     tip = c.sha(branch)
-    if tip != r["new"]:
+    since = c.git("diff", "--name-only", r["new"], tip).splitlines()
+    if not c.git_ok("merge-base", "--is-ancestor", r["new"], tip) or [f for f in since if not c.matches(f, c.globs("PROTECTED"))]:
         raise c.Stop("%s moved on after release %s (%s): take the one change out with a worker instead" % (branch, r["n"], tip[:9]))
-    new = c.git("commit-tree", r["old"] + "^{tree}", "-p", tip, "-m", "Take back release %s: the state of %s again" % (r["n"], r["old"][:9]))
+    tree = c.git("merge-tree", "--write-tree", "--merge-base=" + r["new"], tip, r["old"]).splitlines()[0]  # control's own papers since then stay
+    new = c.git("commit-tree", tree, "-p", tip, "-m", "Take back release %s: the state of %s again" % (r["n"], r["old"][:9]))
     move(branch, new, tip)
     if c.conf("LIVE"):
         line = c.sha(c.conf("LINE"))

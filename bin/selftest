@@ -157,7 +157,10 @@ git update-ref refs/heads/keep main; git reset -q --hard before-release-01; prin
 ok "release on his words" 0 "Release 01 is live" "$C" release go --yes "ship it"
 ok "  it is live" 0 "a=3" git show main:prices.txt
 ok "nothing merges while a release is open" 2 "is open" "$C" merge red
+echo "- 2 May: \"no pink\"" >> .control/PROJECT.md; git commit -qam "a decision after the release"
 ok "take it back" 0 "taken back" "$C" release back --yes "take it back"
+ok "  a decision written down since then stays" 0 "no pink" git show main:.control/PROJECT.md
+ok "  nothing counts as waiting to go live" 0 "not live yet: 0 changes" "$C" status
 ok "  the old state is live" 0 "a=1" git show main:prices.txt
 ok "  nothing was rewritten" 0 - git merge-base --is-ancestor before-release-01 main
 

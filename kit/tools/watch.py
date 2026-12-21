@@ -132,5 +132,7 @@ def status():
     line, live = c.sha(c.line_ref()), c.sha(("origin/" if c.pr_style() else "") + c.conf("LIVE")) if c.conf("LIVE") else ""
     if line and live:
         n = c.git("rev-list", "--count", "--first-parent", "%s..%s" % (live, line), ok=False)
+        if not [f for f in c.git("diff", "--name-only", live, line).splitlines() if not c.matches(f, c.globs("PROTECTED"))]:
+            n = "0"  # only control's own papers, or work that was taken back
         c.say("On %s and not live yet: %s change%s." % (c.conf("LINE"), n, "" if n == "1" else "s"))
     show(owed(open_ones))
