@@ -2,9 +2,9 @@
 # selftest: every tool against throwaway projects in a temp folder, without Orca, GitHub or a model. About half a minute.
 #   bin/selftest           all parts side by side, one line per check; exit 0 = all passed
 #   bin/selftest <part>    work (set-up, briefs, the worker's side), merge, release, pr (GitHub style), watch (waking, heavy jobs, two projects, updates),
-#                          gates (odd file names, verdicts, stop, the block list), cut (a release or take-back killed in the middle), lost (things at the same time)
+#                          gates (odd file names, verdicts, his yes and stop), block (the block list, takeover, an old git), cut (a release or take-back killed in the middle), lost (things at the same time)
 here="$(cd "$(dirname "$0")/.." && pwd)" || exit 2
-PARTS="work merge release pr watch gates cut lost"
+PARTS="work merge release pr watch gates block cut lost"
 if [ $# = 0 ]; then
   O="$(mktemp -d "${TMPDIR:-/tmp}/control-selftest-out.XXXXXX")" || exit 2; trap 'rm -rf "${O:?}"' EXIT; bad=0
   for p in $PARTS; do /bin/bash "$0" $p > "$O/$p" 2>&1 & eval "pid_$p=$!"; done
@@ -257,7 +257,7 @@ begin word "page.txt" "review: fresh"; made word page.txt one
 ok "MERGE with a high finding is no verdict" 2 "FIX" reviewer r1 word "MERGE: high 2, medium 0, low 0"
 ok "a reviewer is still reading: no merge" 75 "r1 is still reading" "$C" merge word
 cd "$FAKE_HOME/shop/r1" && "$C" ready "MERGE: high 0, medium 0, low 1" >/dev/null; cd "$T/shop"
-"$C" send r1 "look again at the sum" >/dev/null; "$C" close r1 --drop "took too long" >/dev/null; ok "a verdict that was asked again does not come back" 2 "needs a fresh reviewer" "$C" merge word
+ok "a reviewer is asked again" 0 "sent as" "$C" send r1 "look again at the sum"; "$C" close r1 --drop "took too long" >/dev/null; ok "a verdict that was asked again does not come back" 2 "needs a fresh reviewer" "$C" merge word
 reviewer r0 word "MERGE: high 0, medium 0, low 1" >/dev/null; sleep 1.1
 reviewer r2 word "FIX: high 1, medium 0, low 0" >/dev/null
 ok "the newest verdict on a commit counts" 2 "said FIX" "$C" merge word --fixes-seen "nothing changed"
@@ -281,6 +281,8 @@ begin late prices.txt; made late prices.txt one; line=$(git rev-parse next); con
 ok "stop said while a merge is being checked" 4 "the owner stopped" "$C" merge late
 ok "  the line did not move" 0 "$line" git rev-parse next; rm -f .control/live/STOP; conf CHECK true
 
+elif [ "$1" = block ]; then
+start shop; conf CHECK true; begin late prices.txt
 # --- the block list in a worker's folder (matched here as Claude Code documents it: * = anything), and who may be control
 blocked() { /usr/bin/python3 - "$FAKE_HOME/$P/$1/.claude/settings.local.json" "$2" <<'E3'
 import json, re, sys

@@ -258,7 +258,7 @@ def send(worker, text, answers=False):
     c.say("sent as %s. In a minute: ctl sent %s" % (path, worker))
     if new["state"] == "asking":
         c.say("It still waits for an answer: ctl next")
-    if (new.get("ready") or {}).get("at") != was:
+    if new.get("ready") and new["ready"]["at"] != was:
         c.say("It handed in while your note was on its way (%s): it reads the note now and hands in again" % new["ready"]["line"])
 
 
