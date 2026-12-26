@@ -144,8 +144,7 @@ def unasked(tip):
         for p in pulls:
             if p["headRefName"] == w["branch"] and calendar.timegm(time.strptime(p["mergedAt"], "%Y-%m-%dT%H:%M:%SZ")) >= time.mktime(time.strptime(w["started"], "%Y-%m-%d %H:%M:%S")):
                 head = p["headRefOid"]
-                if not c.sha(head):
-                    c.git("fetch", "-q", "origin", "refs/pull/%s/head" % p["number"], ok=False)
+                fetch_head(p, w["branch"])
                 if not c.sha(head) or not [y for y in passed if c.git_ok("merge-base", "--is-ancestor", head, y) or only_line_on_top(head, y, tip)]:
                     there.append(head)
         if there:
@@ -474,6 +473,13 @@ def green(p, worker="", unchecked=""):
         raise c.Stop("GitHub still runs: %s. Wait in the background with `gh pr checks %s --watch`, then run this again." % (", ".join(wait), p["number"]), 75)
 
 
+def fetch_head(p, branch):
+    """The newest commit of a request, here too: from its branch, or from where GitHub keeps it when that branch is gone."""
+    for ref in (branch, "refs/pull/%s/head" % p["number"]):
+        if not c.sha(p["headRefOid"]):
+            c.git("fetch", "-q", "origin", ref, ok=False)
+
+
 def only_line_on_top(head, sha, line):
     """Is `head` the READY commit with nothing on top but merges of the line? That is what `gh pr update-branch` makes, once or several times.
     Each merge must hold exactly what git itself makes of its two sides: anything slipped into it was never checked or reviewed."""
@@ -504,9 +510,7 @@ def github_merges(number, how, head, then, refused):
 def merge_pr(d, sha, line, files, unmoved, mark):
     """GitHub merges, but only this commit, green, and with the newest line in it: two green requests can still break each other."""
     p = pull(d["ready"]["pr"])
-    for ref in (d["branch"], "refs/pull/%s/head" % p["number"]):
-        if not c.sha(p["headRefOid"]):
-            c.git("fetch", "-q", "origin", ref, ok=False)
+    fetch_head(p, d["branch"])
     same = only_line_on_top(p["headRefOid"], sha, line)
     if p["state"] == "MERGED" and same:
         if sha not in (d.get("passed") or []):  # by hand: were GitHub's checks green?
