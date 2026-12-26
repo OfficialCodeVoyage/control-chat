@@ -127,10 +127,10 @@ def came_in(sha, since, tip):
     return next((x for x in way if c.git_ok("merge-base", "--is-ancestor", sha, x)), tip)
 
 
-def own_hand(x):
-    """What a commit itself changed. A merge: only where it is not what git makes of its two sides."""
+def own_hand(x, line):
+    """What a commit brought. A merge that took in the line: only where it is not what git makes of the two sides. Any other merge: all of it."""
     sides = c.git("rev-list", "--parents", "-n", "1", x).split()[1:]
-    start = sides[0] if len(sides) == 1 else c.run(["git", "merge-tree", "--write-tree", "--no-messages"] + sides[:2])[1].split("\n")[0]
+    start = sides[0] if len(sides) != 2 or sides[1] not in line else c.run(["git", "merge-tree", "--write-tree", "--no-messages"] + sides)[1].split("\n")[0]
     return c.changed(start, x)
 
 
@@ -162,7 +162,9 @@ def unasked(tip):
         way = w["base"] + ".." + tip
         inside, moves = set(c.git("rev-list", way).split()), set(c.git("rev-list", "--first-parent", way).split())
         diary = [x.split(" ", 1) for x in c.git("log", "-g", "--format=%H %gs", "refs/heads/" + w["branch"], ok=False).splitlines()]
-        made = {x for x, how in diary if not re.match(r"(branch|reset|fetch)\b", how) and not how.endswith("Fast-forward")} | {got.get("sha")}
+        made = {x for x, how in diary if not re.match(r"(branch|reset|fetch)\b|(merge|pull)\b.*: Fast-forward$", how)} | {got.get("sha")}
+        if not diary:  # no diary: then all of its branch counts as its own
+            made |= set(c.git("rev-list", "--first-parent", w["base"] + ".." + mine).split())
         there = [x for x in inside if x in made] + [x for x in c.git("rev-list", "--first-parent", w["base"] + ".." + mine).split() if x in inside - moves - made]
         there = [x for x in there if not [y for y in passed if c.git_ok("merge-base", "--is-ancestor", x, y)]]
         for p in pulls:
@@ -241,7 +243,7 @@ def gate(d, r, outside, protected, fixes):
     if came:  # and commit by commit: what was put back AND merged by hand shows in no comparison of two states
         moves = c.git("rev-list", "--first-parent", "%s..%s" % (d["base"], line)).split()
         for x in {x for x in c.git("rev-list", "--first-parent", "%s..%s" % (d["base"], sha)).split() if x not in moves} | set(came):
-            seen.update({f: how for how, f in own_hand(x) if f not in seen})
+            seen.update({f: how for how, f in own_hand(x, moves + [d["base"]]) if f not in seen})
     rows = [(how, f) for f, how in sorted(seen.items())]
     files = [f for _, f in rows]
     c.say("%s changes %d files:\n%s" % (worker, len(files), "\n".join("  %s  %s" % row for row in rows[:80])))
