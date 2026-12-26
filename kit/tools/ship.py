@@ -128,7 +128,7 @@ def came_in(sha, since, tip):
 
 
 def unasked(tip):
-    """The open workers of whom something is in `tip` that never passed the gate: somebody merged it by hand, all or a part, finished or not. Not seen: a
+    """[(worker, its commits)]: the open workers of whom something is in `tip` that never passed the gate: somebody merged it by hand, all or a part, finished or not. Not seen: a
     branch that git only moved forward to (no merge commit) while its worker still works; that looks like a worker who took in the line."""
     pulls = json.loads(gh("pr", "list", "--base", c.conf("LINE"), "--state", "merged", "--limit", "100", "--json", "number,headRefName,headRefOid,mergedAt")) if c.pr_style() else []
     found = []
@@ -149,17 +149,17 @@ def unasked(tip):
                 if not c.sha(head) or not [y for y in passed if c.git_ok("merge-base", "--is-ancestor", head, y) or only_line_on_top(head, y, tip)]:
                     there.append(head)
         if there:
-            found.append(w)
+            found.append((w, there))
     return found
 
 
 def first_ask(tip, but=""):
-    for w in [w for w in unasked(tip) if w["worker"] != but]:
+    for w in [w for w, _ in unasked(tip) if w["worker"] != but]:
         raise c.Stop("%s is on %s, and ctl did not put it there: nobody asked what a merge must pass. First: %sctl merge %s (or: ctl close %s --drop \"<why>\")" % (
             w["worker"], c.conf("LINE"), "" if w["state"] == "ready" else "it hands in (ctl ready), then ", w["worker"], w["worker"]), 2)
 
 
-def along(d, r, tip, own=""):
+def along(d, r, tip, own="", typed=""):
     """Every merge goes live, and with it all that came onto the line by hand since the last release (`own`: this worker's work did, in that commit). Gives
     the commit his users have now; stops until each worker in it was asked about, and until he said yes to all of it, not only to this one."""
     at = r.get({"done": "new", "taken back": "back" if r.get("back") else "new"}.get(r.get("state"), "")) or ""
@@ -173,7 +173,9 @@ def along(d, r, tip, own=""):
         commit, text = row.split(" ", 1)
         if commit != own and [f for _, f in c.changed(commit + "^1", commit) if not c.matches(f, [".control/"])]:  # the kit's own folder is no part of the product
             more.append("- %s (%s)" % (text, commit[:9]))
-    if more and d.get("shown") != tip:
+    if more and typed.strip() and d.get("shown") == tip:
+        c.change(d["worker"], agreed=tip)
+    elif more and d.get("agreed") != tip:  # a yes from an earlier run was to something else
         c.change(d["worker"], shown=tip)
         need_yes("release", "with %s this goes live too, because it is on %s already:\n%s" % (d["worker"], c.conf("LINE"), "\n".join(more)), "")
     return at if own or more else tip
@@ -206,7 +208,12 @@ def gate(d, r, outside, protected, fixes):
         raise c.Stop("%s moved after its READY (%s, then %s): it must run `ctl ready` again" % (worker, sha[:9], tip[:9]), 2)
     line = c.fresh_line(papers=True)
     base, there = line, c.git_ok("merge-base", "--is-ancestor", sha, line)
-    if there and sha not in (d.get("passed") or []) or worker in [w["worker"] for w in unasked(line)]:  # all of it since its launch; that may list too much (what it took in from the line), never too little
+    came = [x for w, own in unasked(line) if w["worker"] == worker for x in own]
+    other = [x for x in came if not c.sha(x) or not c.git_ok("merge-base", "--is-ancestor", x, sha) and not only_line_on_top(x, sha, line)]
+    if other:  # rewritten since: nobody would look at what is really on the line
+        raise c.Stop("somebody merged %s of %s by hand, and its READY does not hold that: ctl send %s \"%s is on %s already: git fetch, merge that commit into your branch, check, ready again\""
+                     % (other[0][:9], worker, worker, other[0], c.conf("LINE")), 2)
+    if there and sha not in (d.get("passed") or []) or came:  # all of it since its launch; that may list too much (what it took in from the line), never too little
         base = d["base"]
     rows = c.changed("%s...%s" % (base, sha))
     files = [f for _, f in rows]
@@ -286,7 +293,7 @@ def merge(worker, outside="", protected=False, yes="", fixes=""):
             return finish(r)  # an earlier run was cut after the line had moved
         sha, line, files = gate(d, r, outside, protected, fixes)
         said = r.get("words", "") if r.get("state") == "going" and r.get("sha") == sha else ""  # his yes to exactly this, from a run that was cut
-        yes = yes or said
+        typed, yes = yes, yes or said
         if by_itself:
             need_yes("release", "%s goes live: %s" % (worker, d["ready"]["line"]), yes)
         need_yes("merge", "%s goes onto %s: %s" % (worker, c.conf("LINE"), d["ready"]["line"]), yes)
@@ -303,7 +310,7 @@ def merge(worker, outside="", protected=False, yes="", fixes=""):
             if own:  # it is on the line already: written first, so that two that came by hand do not wait for each other
                 c.change(worker, passed=passed)
             last = r.get("last") or {} if r.get("state") == "going" else {k: v for k, v in r.items() if k != "last"}  # going: a retry of this very merge
-            old = last_good(last, along(d, last, tip, own)) if by_itself else ""
+            old = last_good(last, along(d, last, tip, own, typed)) if by_itself else ""
             c.change(worker, passed=passed)
             if by_itself:
                 going(dict(more, n=number(), old=old, new="", worker=worker, sha=sha, last=last), yes)
@@ -553,7 +560,7 @@ def finish(r, yes=""):
     if r.get("strange") and (not yes.strip() or r.get("shown") != r["strange"]):  # a yes said before these commits were named is no yes to them
         r["shown"] = r["strange"]
         put(r)
-        for w in unasked(r["strange"]):
+        for w, _ in unasked(r["strange"]):
             c.say("LOOK: the work of %s is in it, and nobody asked what a merge must pass." % w["worker"])
         raise c.Stop("%s got more than what was handed in or planned: commits that nobody checked, or that he did not hear of. Read them: git diff %s %s. Then ask the owner. "
                      "He says yes to them: ctl release go --yes \"<his words>\". Otherwise: ctl release back" % (live_ref(), r["head"][:9], r["strange"][:9]), 4)

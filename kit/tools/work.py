@@ -133,7 +133,7 @@ def launch(worker):
         word, effort = b["model"].split()
         L = c.launcher()
         c.change(worker, kind=b["kind"], files=b["files"], reviews=b.get("reviews"), base=base, minutes=int(b["minutes"]), state="starting", path=None,
-                 started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None, passed=[], shown=None,
+                 started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None, passed=[], shown=None, agreed=None,
                  review=b.get("review"), proof=bare(b.get("proof", "")))
         try:
             branch = b.get("branch") or worker
