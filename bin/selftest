@@ -221,8 +221,9 @@ ok "  next says it" 0 "taken back by hand" "$C" next
 ok "  live after all: only on a new yes" 4 "YES" "$C" release go; "$C" release go --yes "after all" >/dev/null 2>&1; "$C" release back --yes "no, back" >/dev/null
 ok "  closed when the old version is seen" 0 - "$C" release done "taken back: the old page is there"
 ok "  and work merges again" 0 "three is on main" "$C" merge three
+gh pr create --base production --head main; "$C" release plan >/dev/null; gh pr checks main LINT; ok "the named check is missing and another one is red: no way around it" 75 "ci (not started)" "$C" release go --yes "go" --no-checks-ok "main is green"; gh pr close main
 # every merge goes live
-conf LIVE ""; conf LIVE_CHECK true; touch "$T/net"; pr four 4.txt; pr five 5.txt
+rm .control/live/release.json; conf LIVE ""; conf LIVE_CHECK true; touch "$T/net"; pr four 4.txt; pr five 5.txt
 touch "$GH_BARE/refuse"; ok "GitHub refuses one merge" 1 "prohibits" "$C" merge four --yes "yes"; rm "$GH_BARE/refuse"
 ok "  the next one is not held up" 0 "is live" "$C" merge five --yes "yes"; "$C" release done "looked at the page" >/dev/null
 gh pr close four; ok "  a closed request is said" 2 "CLOSED" "$C" merge four --yes "yes"; "$C" close four --drop "closed" >/dev/null
@@ -244,6 +245,8 @@ pr four 4.txt; "$C" merge four >/dev/null; "$C" release plan >/dev/null; "$C" re
 ok "the next one waits in the queue: how to take the live one back is said" 2 "gh pr close" "$C" release back --yes "back"; gh pr close main; ok "  closed: the live one is taken back" 0 "way back for release 03" "$C" release back --yes "back"; "$C" release done "taken back: the old page is there" >/dev/null
 conf RISKY "pay/"; pr payer pay/x; ok "a risky change needs a reviewer" 2 "fresh reviewer" "$C" merge payer; press payer --merge; ok "  also when somebody merged it on GitHub" 2 "fresh reviewer" "$C" merge payer; ok "  and it is not planned for release" 2 "ctl did not put it there" "$C" release plan
 reviewer payer-review payer "MERGE: high 0, medium 0, low 0" >/dev/null; ok "  reviewed: on the line" 0 "payer is on main" "$C" merge payer; ok "  now it can be planned" 0 "planned" "$C" release plan
+pr half pay/half; press half --squash; "$C" send half "one more thing" >/dev/null; (cd "$FAKE_HOME/shop/half" && echo two > half2.txt && git add . && git commit -qm two && "$C" check >/dev/null; git push -q origin half; gh pr create --base main --head half; gh pr checks half SUCCESS; "$C" ready "the rest" >/dev/null)
+ok "the first part was merged by hand: the gate looks at both parts" 2 "fresh reviewer first (pay/half)" "$C" merge half --outside-ok "yes"; "$C" close half --drop "it is fine" >/dev/null
 pr early early.txt; "$C" send early "one more thing" >/dev/null; press early --squash; ok "merged by hand while its worker still works: not planned either" 2 "it hands in" "$C" release plan; "$C" close early --drop "it is fine" >/dev/null
 "$C" release plan >/dev/null; pr late late.txt; press late --squash; press_line; ok "he released more than was planned: a yes from before does not count" 4 "got more than" "$C" release go --yes "go"
 ok "  and who is in it unasked is said" 4 "the work of late is in it" "$C" release go; ok "  his new yes counts" 0 "is live" "$C" release go --yes "I read it"; "$C" release done "looked at the page" >/dev/null; "$C" merge late >/dev/null
@@ -253,7 +256,9 @@ ok "  with a way back" 0 "way back for release" "$C" release back --yes "back"; 
 turn six; touch "$GH_BARE/queue"; "$C" merge six --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue"; "$C" send six "GitHub threw it out: mend it" >/dev/null; pr seven 7.txt
 true; ok "thrown out of the queue and sent back: how to free the others is said" 2 "gh pr close" "$C" merge seven --yes "yes"; ok "  by the worker's own merge too" 2 "gh pr close" "$C" merge six; gh pr close six; ok "  closed: the next one goes" 0 "is live" "$C" merge seven --yes "yes"; "$C" release done "looked at the page" >/dev/null
 pr ten 10.txt; pr eleven 11.txt; press ten --squash; press eleven --squash; ok "two merged by hand: the other one is asked about first" 2 "ctl merge eleven" "$C" merge ten --yes "yes"
-ok "  his yes to one is no yes to both" 4 "all this goes live with it" "$C" merge eleven --yes "yes"; ok "  now it is" 0 "is live" "$C" merge eleven --yes "both"; "$C" release done "looked at the page" >/dev/null; ok "  the first one went with it" 0 "ten is on main" "$C" merge ten --yes "yes"
+ok "  his yes to one is no yes to both" 4 "this goes live too" "$C" merge eleven --yes "yes"; ok "  now it is" 0 "is live" "$C" merge eleven --yes "both"; "$C" release done "looked at the page" >/dev/null; ok "  the first one went with it" 0 "ten is on main" "$C" merge ten --yes "yes"
+pr aside aside.txt; pr plain plain.txt; press aside --squash; turn plain; ok "a normal merge does not take along what was merged by hand: first that one" 2 "ctl merge aside" "$C" merge plain --yes "yes"; "$C" close aside --drop "it is fine" >/dev/null
+ok "  nor without his yes to both" 4 "this goes live too" "$C" merge plain --yes "yes"; ok "  with it: live" 0 "is live" "$C" merge plain --yes "both"; ok "  and the way back leads to before both" 128 "aside.txt" git cat-file -e "$(sed -n 's/^ "old": "\(.*\)",/\1/p' .control/live/release.json):aside.txt"; "$C" release done "looked at the page" >/dev/null
 pr red red.txt; gh pr checks red FAILURE; press red --squash; ok "merged by hand while red: said, not released" 1 "RED" "$C" merge red --yes "yes"
 fi
 else
@@ -416,12 +421,14 @@ ok "a reviewed merge, killed: no new review for what is on the line" 0 "fresh is
 conf RISKY "pay/"; begin sly "pay/, sly.txt"; made sly pay/x one >/dev/null; git commit -q --allow-empty -m "the line went on"; (cd "$FAKE_HOME/shop/sly" && git merge -q --no-edit main); made sly sly.txt two >/dev/null; (cd "$FAKE_HOME/shop/sly" && git merge -q --no-edit next 2>/dev/null; "$C" check >/dev/null; "$C" ready again >/dev/null)
 git update-ref refs/heads/next "$(git rev-parse sly)"; ok "moved onto the line by hand: its first commit is asked about too" 2 "fresh reviewer" "$C" merge sly; conf RISKY ""; conf CHECK "! test -f sly.txt"; ok "  and it is checked" 1 "RED" "$C" merge sly
 conf CHECK true; ok "  then it is fine" 0 "sly is on next" "$C" merge sly
+conf RISKY "pay/"; begin part "pay/, part.txt"; made part pay/y one >/dev/null; git worktree add -q "$T/by-hand" next; git -C "$T/by-hand" merge -q --no-ff --no-edit part; git worktree remove --force "$T/by-hand"; made part part.txt two >/dev/null; ok "a part was merged by hand: the gate looks at all of it" 2 "fresh reviewer first (pay/y)" "$C" merge part; conf RISKY ""; "$C" merge part >/dev/null
 # --- a launch that went wrong
 brief half half.txt; FAKE_CUT=1 "$C" launch half >/dev/null 2>&1; ok "a launch killed right after the folder was made" 0 "half is working" "$C" launch half
 git worktree add -q -b fix "$T/his" next; echo unsaved > "$T/his/x"; brief taken taken.txt; sed -i.bak 's/^branch: .*/branch: fix/' .control/live/workers/taken/BRIEF.md; "$C" launch taken >/dev/null 2>&1
 ok "somebody else's folder is never taken" 2 "in use in" "$C" launch taken; rm "$T/his/x"; ok "  nor a clean one" 2 "in use in" "$C" launch taken; ok "  next shows it" 0 "taken did not start" "$C" next; ok "  it can be closed" 0 "is closed" "$C" close taken; ok "  his folder stays" 0 - test -d "$T/his"
 brief wrong wrong.txt "proof: test -f typo.txt"; "$C" launch wrong >/dev/null; made wrong wrong.txt one >/dev/null 2>&1; cd "$FAKE_HOME/shop/wrong"; ok "a wrong proof command: the way to mend it is said" 1 "ctl restart" "$C" check; cd "$T/shop"
-sed -i.bak 's/^proof: .*/proof: test -f wrong.txt/' .control/live/workers/wrong/BRIEF.md; ok "  another one in the brief needs control's word" 2 "now: test -f wrong.txt" "$C" restart wrong; ok "  with it, restart takes it" 0 "is working" "$C" restart wrong --proof-ok "a typo of mine"; cd "$FAKE_HOME/shop/wrong"; ok "  it passes" 0 "PROOF PASSED" "$C" check; cd "$T/shop"
+sed -i.bak 's/^proof: .*/proof: test -f wrong.txt/' .control/live/workers/wrong/BRIEF.md; ok "  another one in the brief needs control's word" 2 "now: test -f wrong.txt" "$C" restart wrong; sed -i.bak 's/^proof: .*/proof: true/' .control/live/workers/wrong/BRIEF.md; ok "  his word counts for that one only" 2 "now: true" "$C" restart wrong --proof-ok "a typo of mine"
+sed -i.bak 's/^proof: .*/proof: test -f wrong.txt/' .control/live/workers/wrong/BRIEF.md; "$C" restart wrong >/dev/null 2>&1; ok "  with it, restart takes it" 0 "is working" "$C" restart wrong --proof-ok "a typo of mine"; cd "$FAKE_HOME/shop/wrong"; ok "  it passes" 0 "PROOF PASSED" "$C" check; cd "$T/shop"
 brief deaf deaf.txt; FAKE_NO_START=1 "$C" launch deaf >/dev/null 2>&1; ok "the app did not answer: no second chat by a second launch" 2 "ctl restart deaf" "$C" launch deaf; ok "  restart does it" 0 "is working" "$C" restart deaf
 # --- every merge goes live
 start one; cutter; conf MAX_WORKERS 30; conf LINE main; conf LIVE ""; conf RELEASE_CMD true; begin ball prices.txt; finish ball prices.txt 's/a=1/a=3/'

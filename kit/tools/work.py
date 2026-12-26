@@ -133,7 +133,7 @@ def launch(worker):
         word, effort = b["model"].split()
         L = c.launcher()
         c.change(worker, kind=b["kind"], files=b["files"], reviews=b.get("reviews"), base=base, minutes=int(b["minutes"]), state="starting", path=None,
-                 started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None,
+                 started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None, passed=[], shown=None,
                  review=b.get("review"), proof=bare(b.get("proof", "")))
         try:
             branch = b.get("branch") or worker
@@ -228,7 +228,8 @@ def restart(worker, proof_ok=""):
         proof = bare(c.brief(worker).get("proof", ""))
         if proof != (d.get("proof") or ""):  # control mended it in the brief, or the worker did: only control's word makes it count
             both = "it was: %s\n   now: %s" % (d.get("proof") or "none", proof or "none")
-            if not proof_ok:
+            if not proof_ok or d.get("proof_shown") != proof:  # his word counts for the command he was shown, no other
+                c.change(worker, proof_shown=proof)
                 raise c.Stop("the proof command in the brief is not the one from the launch:\n%s\nYou changed it? add --proof-ok \"<why>\". You did not? put the old line back into %s"
                              % (both, os.path.join(c.worker_dir(worker), "BRIEF.md")), 2)
             c.change(worker, proof=proof)

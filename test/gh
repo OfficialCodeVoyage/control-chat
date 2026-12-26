@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 BARE, FILE = os.environ["GH_BARE"], os.environ["GH_BARE"] + "/prs.json"
 a = sys.argv[1:]
@@ -42,7 +43,7 @@ else:
     if a[1] == "view":
         if os.environ.get("GH_STOP"):  # the owner says stop while GitHub is being asked
             open(os.environ["GH_STOP"], "w").write("wait")
-        print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[] if p["checks"] == "NONE" else [{"name": "start-ci" if p["checks"] == "START" else "ci", "conclusion": p["checks"] if p["checks"] not in ("PENDING", "START") else ""}])))
+        print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[] if p["checks"] == "NONE" else [{"name": "start-ci" if p["checks"] == "START" else "lint" if p["checks"] == "LINT" else "ci", "conclusion": "FAILURE" if p["checks"] == "LINT" else p["checks"] if p["checks"] not in ("PENDING", "START") else ""}])))
     elif a[1] == "update-branch":
         git("update-ref", "refs/heads/" + p["head"], merged(head, p["baseRefName"], [head, git("rev-parse", p["baseRefName"])], "Update branch"))
         p["checks"] = "PENDING"
@@ -56,7 +57,7 @@ else:
         base = git("rev-parse", p["baseRefName"])
         new = merged(base, head, [base] if "--squash" in a else [base, head], "PR %d" % p["number"])
         git("update-ref", "refs/heads/" + p["baseRefName"], new)
-        p.update(state="MERGED", was=head, mergeCommit={"oid": new})
+        p.update(state="MERGED", was=head, mergeCommit={"oid": new}, mergedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     elif a[1] == "close":
         p["state"] = "CLOSED"
     elif a[1] == "checks":  # only here: the test decides what GitHub's check says
