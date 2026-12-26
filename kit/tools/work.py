@@ -137,8 +137,9 @@ def launch(worker):
                  review=b.get("review"), proof=bare(b.get("proof", "")))
         try:
             branch = b.get("branch") or worker
-            path = folder_of(branch) if old else ""  # an earlier launch was cut right after it had made the folder: only that one is taken up again
-            if path and (os.path.realpath(path) == os.path.realpath(c.ROOT) or c.sha("HEAD", cwd=path) != old.get("base") or c.git("status", "--porcelain", cwd=path)):
+            path = folder_of(branch)  # an earlier launch was cut right after it had made the folder: only that one is taken up again
+            if path and ((old or {}).get("state") != "starting" or os.path.realpath(path) == os.path.realpath(c.ROOT)
+                         or c.sha("HEAD", cwd=path) != old.get("base") or c.git("status", "--porcelain", cwd=path)):
                 raise c.Stop("the branch `%s` is in use in %s, and that is not this worker's folder: pick another `branch:` in the brief" % (branch, path), 2)
             if path:
                 base = old.get("base") or base
@@ -224,6 +225,10 @@ def restart(worker):
             raise c.Stop("%s never got a folder: ctl launch %s" % (worker, worker), 2)
         if not os.path.isdir(d["path"]):
             raise c.Stop("the folder of %s is gone; its branch is %s. Close it (ctl close %s --drop \"folder gone\"), then a new brief from that branch" % (worker, d.get("branch"), worker))
+        proof = bare(c.brief(worker).get("proof", ""))
+        if proof != (d.get("proof") or ""):  # control mended it in the brief; said aloud, because the worker can write there too
+            c.say("Its proof command is now: %s\n                    it was: %s" % (proof or "none", d.get("proof") or "none"))
+            c.change(worker, proof=proof)
         L = c.launcher()
         L.stop(d)  # two chats in one folder overwrite each other: the old one is proven gone first
         open_chat(worker, L, PROMPT + AGAIN)
@@ -342,7 +347,8 @@ def check_folder(path, label, logfile, proof=""):
     if proof and not rc:
         log2 = logfile[:-4] + "-proof.log"
         rc = heavy(label + " proof", ["/bin/bash", "-c", proof], cwd=path, logfile=log2, timeout=int(c.conf("CHECK_TIMEOUT_MINUTES")) * 60)
-        c.say("%s\nPROOF %s: %s (whole output: %s)" % ("\n".join(c.read(log2).splitlines()[-10:]), "PASSED" if rc == 0 else "FAILED, exit %d" % rc, proof, log2))
+        c.say("%s\nPROOF %s: %s (whole output: %s)%s" % ("\n".join(c.read(log2).splitlines()[-10:]), "PASSED" if rc == 0 else "FAILED, exit %d" % rc, proof, log2,
+                                                          "\nThe command itself is wrong? Say so with ctl ask: control mends it in the brief, then ctl restart" if rc else ""))
     return {"sha": tip, "rc": rc, "at": c.stamp(), "seconds": secs, "proof": proof}
 
 
