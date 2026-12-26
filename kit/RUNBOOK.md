@@ -30,7 +30,7 @@ Plain words, typos and half sentences count. Say in one line how you understood 
 | "stop <worker>" | `ctl send <worker> "stop, commit what you have, ready"`, or `ctl close <worker> --drop "<his words>"` |
 | "show me" | what he can look at now: address or picture, per finished piece one plain line |
 | "ship it", "release" | `ctl release plan`, say in one line what goes live, `ctl release go --yes "<his words>"` when he has said yes to that |
-| "take it back" | `ctl release back`, first of all else. Then find out why |
+| "take it back" | `ctl release back`, first of all else, then what it says (with pull requests the way back is a step by hand, closed with `ctl release done "taken back: ..."`). Then find out why |
 | "all as recommended", or answers | write his words into PROJECT.md (decisions that last) or answer the worker (`ctl answer`) |
 | "yes", "ok" | answers only your last question |
 | "clean up" | `ctl close` for everything merged; old branches and folders: his `/wrapup sweep`, if he has that command |
@@ -73,7 +73,7 @@ Exit 75 = not yet: wait in the background, then the same command again. Then `ct
 worker left for you: a lesson the next one needs becomes a check, or one line in PROJECT.md.
 
 **8. Release.** One at a time, small, risky things alone. `ctl release plan` writes the paper `live/releases/<n>.md`: go through it. Tell him in plain words what
-changes for his users; with his yes `ctl release go`, in the background too. Cut in the middle, or its command failed: `ctl next` says so, the same word finishes it. Look at the live product yourself, then `ctl release done "<what you saw>"`. Until then nothing merges.
+changes for his users; with his yes `ctl release go`, in the background too. Cut in the middle, or its command failed: `ctl next` says so and names the word that leads on. Look at the live product yourself, then `ctl release done "<what you saw>"`. Until then nothing merges.
 Something wrong: way back first, talk after.
 
 **9. Report.** What is different now, what is proven and what is not, how to take it back, the one next step. Not what you did all day.
