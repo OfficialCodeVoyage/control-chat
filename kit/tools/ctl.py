@@ -13,7 +13,7 @@ CONTROL, workers
   answer <worker> "<text>"    the answer to what it asked
   sent <worker>               did every message arrive word for word
   screen <worker> [lines]     what its chat shows now
-  restart <worker>            a fresh chat in the same folder
+  restart <worker>            a fresh chat in the same folder   (--proof-ok "<why>" when you changed the proof command in its brief)
   close <worker>              end the chat, remove the folder; refuses while anything could be lost   (--drop "<why>")
 CONTROL, overview
   status                      the table for the owner, then what waits for control
@@ -62,14 +62,14 @@ def main(argv):
         return health.heavy(rest[0], rest[1:], cwd=os.getcwd())
     p = argparse.ArgumentParser(prog="ctl " + word, add_help=False, allow_abbrev=False)
     p.add_argument("a", nargs="*")
-    for f in ("--file", "--drop", "--outside-ok", "--fixes-seen", "--yes", "--recommend", "--no-checks-ok"):
+    for f in ("--file", "--drop", "--outside-ok", "--fixes-seen", "--yes", "--recommend", "--no-checks-ok", "--proof-ok"):
         p.add_argument(f, default="")
     for f in ("--protected-ok", "--stopped", "--nothing"):
         p.add_argument(f, action="store_true")
     o = p.parse_args(rest)
     a, words = o.a, {
         "new": (2, lambda: work.new(*a)), "brief-check": (1, lambda: c.say("BRIEF OK `%s`" % a[0]) if work.brief_check(a[0]) else 1),
-        "launch": (1, lambda: work.launch(a[0])), "restart": (1, lambda: work.restart(a[0])),
+        "launch": (1, lambda: work.launch(a[0])), "restart": (1, lambda: work.restart(a[0], o.proof_ok)),
         "send": (1, lambda: work.send(a[0], text())), "answer": (1, lambda: work.send(a[0], text(), answers=True)),
         "sent": (1, lambda: work.sent(a[0])), "screen": (1, lambda: work.screen(a[0], int(a[1]) if len(a) > 1 else 20)),
         "close": (1, lambda: work.close(a[0], o.drop)), "status": (0, watch.status), "next": (0, watch.next_), "wake": (0, lambda: watch.wake(*a[:1])),

@@ -217,7 +217,7 @@ def open_chat(worker, L, text):
     c.say("%s is working: %s, branch %s, folder %s" % (worker, want, d["branch"], d["path"]))
 
 
-def restart(worker):
+def restart(worker, proof_ok=""):
     """A fresh chat in the same folder: after a dead chat, a full one, a launch that was cut, or a Mac restart. Commits and files stay."""
     with c.lock("launch of " + worker, wait=False):
         d = c.load(worker)
@@ -226,9 +226,13 @@ def restart(worker):
         if not os.path.isdir(d["path"]):
             raise c.Stop("the folder of %s is gone; its branch is %s. Close it (ctl close %s --drop \"folder gone\"), then a new brief from that branch" % (worker, d.get("branch"), worker))
         proof = bare(c.brief(worker).get("proof", ""))
-        if proof != (d.get("proof") or ""):  # control mended it in the brief; said aloud, because the worker can write there too
-            c.say("Its proof command is now: %s\n                    it was: %s" % (proof or "none", d.get("proof") or "none"))
+        if proof != (d.get("proof") or ""):  # control mended it in the brief, or the worker did: only control's word makes it count
+            both = "it was: %s\n   now: %s" % (d.get("proof") or "none", proof or "none")
+            if not proof_ok:
+                raise c.Stop("the proof command in the brief is not the one from the launch:\n%s\nYou changed it? add --proof-ok \"<why>\". You did not? put the old line back into %s"
+                             % (both, os.path.join(c.worker_dir(worker), "BRIEF.md")), 2)
             c.change(worker, proof=proof)
+            c.log("%s has another proof command (%s):\n%s" % (worker, proof_ok, both))
         L = c.launcher()
         L.stop(d)  # two chats in one folder overwrite each other: the old one is proven gone first
         open_chat(worker, L, PROMPT + AGAIN)
@@ -348,7 +352,7 @@ def check_folder(path, label, logfile, proof=""):
         log2 = logfile[:-4] + "-proof.log"
         rc = heavy(label + " proof", ["/bin/bash", "-c", proof], cwd=path, logfile=log2, timeout=int(c.conf("CHECK_TIMEOUT_MINUTES")) * 60)
         c.say("%s\nPROOF %s: %s (whole output: %s)%s" % ("\n".join(c.read(log2).splitlines()[-10:]), "PASSED" if rc == 0 else "FAILED, exit %d" % rc, proof, log2,
-                                                          "\nThe command itself is wrong? Say so with ctl ask: control mends it in the brief, then ctl restart" if rc else ""))
+                                                          "\nThe command itself is wrong? Say so with ctl ask: control mends it in the brief, then ctl restart --proof-ok" if rc else ""))
     return {"sha": tip, "rc": rc, "at": c.stamp(), "seconds": secs, "proof": proof}
 
 

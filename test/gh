@@ -32,7 +32,7 @@ if a[0] == "api":
 elif a[:2] == ["pr", "create"]:
     prs.append({"number": len(prs) + 1, "head": flag("--head"), "baseRefName": flag("--base"), "state": "OPEN", "isDraft": False, "checks": "PENDING", "url": "u"})
 elif a[:2] == ["pr", "list"]:
-    print(json.dumps([p for p in prs if p["state"] == "OPEN" and p["baseRefName"] == flag("--base")]))
+    print(json.dumps([dict(p, headRefName=p["head"], headRefOid=p.get("was", "")) for p in prs if p["state"] == flag("--state").upper() and p["baseRefName"] == flag("--base")]))
 else:
     found = [p for p in prs if a[2] in (str(p["number"]), p["head"])]
     if not found:

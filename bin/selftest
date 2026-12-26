@@ -3,9 +3,9 @@
 #   bin/selftest           all parts side by side, one line per check; exit 0 = all passed
 #   bin/selftest <part>    work (set-up, briefs, the worker's side), merge, release, pr (GitHub style), watch (waking, heavy jobs, two projects, updates),
 #                          gates (odd file names, verdicts, his yes and stop), block (the block list, takeover, an old git), cut (a release or take-back killed in the middle), lost (things at the same time),
-#                          stuck (after every cut, refusal or failure one word leads on), hub (the same with GitHub), hand (what somebody does there without ctl)
+#                          stuck (after every cut, refusal or failure one word leads on), hub (the same with GitHub), hand (what somebody does there without ctl), press (the same where every merge goes live)
 here="$(cd "$(dirname "$0")/.." && pwd)" || exit 2
-PARTS="work merge release pr watch gates block cut lost stuck hub hand"
+PARTS="work merge release pr watch gates block cut lost stuck hub hand press"
 if [ $# = 0 ]; then
   O="$(mktemp -d "${TMPDIR:-/tmp}/control-selftest-out.XXXXXX")" || exit 2; trap 'rm -rf "${O:?}"' EXIT; bad=0
   for p in $PARTS; do /bin/bash "$0" $p > "$O/$p" 2>&1 & eval "pid_$p=$!"; done
@@ -192,7 +192,7 @@ ok "  nothing counts as waiting to go live" 0 "not live yet: 0 changes" "$C" sta
 ok "  the old state is live" 0 "a=1" git show main:prices.txt
 ok "  nothing was rewritten" 0 - git merge-base --is-ancestor before-release-01 main
 
-elif [ "$1" = pr ] || [ "$1" = hub ] || [ "$1" = hand ]; then
+elif [ "$1" = pr ] || [ "$1" = hub ] || [ "$1" = hand ] || [ "$1" = press ]; then
 # --- the GitHub style: pull requests, a check to wait for, a branch that is live
 export GH_BARE="$T/github.git"; mkdir "$T/bin"; ln -s "$here/test/gh" "$T/bin/gh"; export PATH="$T/bin:$PATH"
 hub() { project shop && git clone -q --bare "$T/shop" "$GH_BARE" && git remote add origin "$GH_BARE" && git push -q origin main main:production && git fetch -q
@@ -232,9 +232,9 @@ turn seven; touch "$GH_BARE/queue"; "$C" merge seven --yes "yes" >/dev/null 2>&1
 pr nine 9.txt; touch "$GH_BARE/queue"; "$C" merge nine --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue" "$T/net"; (cd "$FAKE_HOME/shop/nine" && echo slipped > in.txt && git add . && git commit -qm slipped && git push -q origin nine); gh pr merge nine --squash --match-head-commit "$(git -C "$GH_BARE" rev-parse nine)"
 ok "GitHub merged more than was handed in: a yes from before does not count" 4 "nobody checked" "$C" release go --yes "yes"; ok "  it goes no further" 4 "nobody checked" "$C" merge nine
 touch "$T/net"; ok "  only on his new yes" 0 "is live" "$C" release go --yes "I read them, fine"
-elif [ "$1" = hand ]; then
+elif [ "$1" = hand ] || [ "$1" = press ]; then
 conf MAX_WORKERS 30; conf RELEASE_CMD "echo \$NEW >> '$T/pushed'"; press() { gh pr merge "$1" "$2" --match-head-commit "$(git -C "$GH_BARE" rev-parse "$1")"; } # press <branch> <--merge|--squash>: somebody presses the button on GitHub
-# --- with a live branch
+if [ "$1" = hand ]; then
 pr one 1.txt; "$C" merge one >/dev/null; "$C" release plan >/dev/null; "$C" release go --yes "go" >/dev/null 2>&1; gh pr checks main SUCCESS; ok "his yes to a release holds until it is through" 0 "is live" "$C" release go; "$C" release done "looked at the page" >/dev/null
 first="$(git -C "$GH_BARE" rev-parse --short=9 production)"; pr two 2.txt; "$C" merge two >/dev/null; "$C" release plan >/dev/null; press_line() { gh pr create --base production --head main; press main --merge; }; press_line
 ok "he merged the planned release himself: it is not live before his yes" 4 "merged without ctl" "$C" release go; ok "  the way back names this release, not the one before" 0 "release 02 (before it, live was $first" "$C" release back --yes "back"; "$C" release done "taken back: the old page is there" >/dev/null
@@ -244,11 +244,18 @@ pr four 4.txt; "$C" merge four >/dev/null; "$C" release plan >/dev/null; "$C" re
 ok "the next one waits in the queue: how to take the live one back is said" 2 "gh pr close" "$C" release back --yes "back"; gh pr close main; ok "  closed: the live one is taken back" 0 "way back for release 03" "$C" release back --yes "back"; "$C" release done "taken back: the old page is there" >/dev/null
 conf RISKY "pay/"; pr payer pay/x; ok "a risky change needs a reviewer" 2 "fresh reviewer" "$C" merge payer; press payer --merge; ok "  also when somebody merged it on GitHub" 2 "fresh reviewer" "$C" merge payer; ok "  and it is not planned for release" 2 "ctl did not put it there" "$C" release plan
 reviewer payer-review payer "MERGE: high 0, medium 0, low 0" >/dev/null; ok "  reviewed: on the line" 0 "payer is on main" "$C" merge payer; ok "  now it can be planned" 0 "planned" "$C" release plan
-# --- every merge goes live
-conf LIVE ""; pr five 5.txt; pr six 6.txt; press five --squash; rm "$T/pushed"; ok "merged on GitHub by hand: a release all the same" 0 "is live" "$C" merge five --yes "yes"; ok "  the push ran" 0 - test -s "$T/pushed"
+pr early early.txt; "$C" send early "one more thing" >/dev/null; press early --squash; ok "merged by hand while its worker still works: not planned either" 2 "it hands in" "$C" release plan; "$C" close early --drop "it is fine" >/dev/null
+"$C" release plan >/dev/null; pr late late.txt; press late --squash; press_line; ok "he released more than was planned: a yes from before does not count" 4 "got more than" "$C" release go --yes "go"
+ok "  and who is in it unasked is said" 4 "the work of late is in it" "$C" release go; ok "  his new yes counts" 0 "is live" "$C" release go --yes "I read it"; "$C" release done "looked at the page" >/dev/null; "$C" merge late >/dev/null
+else
+conf LIVE ""; pr five 5.txt; pr six 6.txt; press five --squash; ok "merged on GitHub by hand: a release all the same" 0 "is live" "$C" merge five --yes "yes"; ok "  the push ran" 0 - test -s "$T/pushed"
 ok "  with a way back" 0 "way back for release" "$C" release back --yes "back"; "$C" release done "taken back: the old page is there" >/dev/null
 turn six; touch "$GH_BARE/queue"; "$C" merge six --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue"; "$C" send six "GitHub threw it out: mend it" >/dev/null; pr seven 7.txt
-ok "thrown out of the queue and sent back: how to free the others is said" 2 "gh pr close" "$C" merge seven --yes "yes"; ok "  by the worker's own merge too" 2 "gh pr close" "$C" merge six; gh pr close six; ok "  closed: the next one goes" 0 "is live" "$C" merge seven --yes "yes"
+true; ok "thrown out of the queue and sent back: how to free the others is said" 2 "gh pr close" "$C" merge seven --yes "yes"; ok "  by the worker's own merge too" 2 "gh pr close" "$C" merge six; gh pr close six; ok "  closed: the next one goes" 0 "is live" "$C" merge seven --yes "yes"; "$C" release done "looked at the page" >/dev/null
+pr ten 10.txt; pr eleven 11.txt; press ten --squash; press eleven --squash; ok "two merged by hand: the other one is asked about first" 2 "ctl merge eleven" "$C" merge ten --yes "yes"
+ok "  his yes to one is no yes to both" 4 "all this goes live with it" "$C" merge eleven --yes "yes"; ok "  now it is" 0 "is live" "$C" merge eleven --yes "both"; "$C" release done "looked at the page" >/dev/null; ok "  the first one went with it" 0 "ten is on main" "$C" merge ten --yes "yes"
+pr red red.txt; gh pr checks red FAILURE; press red --squash; ok "merged by hand while red: said, not released" 1 "RED" "$C" merge red --yes "yes"
+fi
 else
 begin ball prices.txt; begin word page.txt; work ball prices.txt 's/a=1/a=2/'; "$C" check >/dev/null
 ok "no pull request: not ready" 2 "no open pull request" "$C" ready "ball costs 2"
@@ -405,12 +412,16 @@ ok "a take-back killed after the live branch had moved, with the next release pl
 ok "  the old state is live" 0 "a=1" git show main:prices.txt; ok "  what came later is still on the line" 0 "one" git show next:more.txt; ok "  the next release can be planned" 0 "planned" "$C" release plan
 begin fresh fresh.txt "review: fresh"; made fresh fresh.txt one; reviewer fresh-review fresh "MERGE: high 0, medium 0, low 0" >/dev/null; made fresh fresh.txt two; echo next > "$T/cut-at"; "$C" merge fresh --fixes-seen "one word" >/dev/null 2>&1
 ok "a reviewed merge, killed: no new review for what is on the line" 0 "fresh is on next" "$C" merge fresh
+# --- by hand onto the line, in git
+conf RISKY "pay/"; begin sly "pay/, sly.txt"; made sly pay/x one >/dev/null; git commit -q --allow-empty -m "the line went on"; (cd "$FAKE_HOME/shop/sly" && git merge -q --no-edit main); made sly sly.txt two >/dev/null; (cd "$FAKE_HOME/shop/sly" && git merge -q --no-edit next 2>/dev/null; "$C" check >/dev/null; "$C" ready again >/dev/null)
+git update-ref refs/heads/next "$(git rev-parse sly)"; ok "moved onto the line by hand: its first commit is asked about too" 2 "fresh reviewer" "$C" merge sly; conf RISKY ""; conf CHECK "! test -f sly.txt"; ok "  and it is checked" 1 "RED" "$C" merge sly
+conf CHECK true; ok "  then it is fine" 0 "sly is on next" "$C" merge sly
 # --- a launch that went wrong
 brief half half.txt; FAKE_CUT=1 "$C" launch half >/dev/null 2>&1; ok "a launch killed right after the folder was made" 0 "half is working" "$C" launch half
 git worktree add -q -b fix "$T/his" next; echo unsaved > "$T/his/x"; brief taken taken.txt; sed -i.bak 's/^branch: .*/branch: fix/' .control/live/workers/taken/BRIEF.md; "$C" launch taken >/dev/null 2>&1
 ok "somebody else's folder is never taken" 2 "in use in" "$C" launch taken; rm "$T/his/x"; ok "  nor a clean one" 2 "in use in" "$C" launch taken; ok "  next shows it" 0 "taken did not start" "$C" next; ok "  it can be closed" 0 "is closed" "$C" close taken; ok "  his folder stays" 0 - test -d "$T/his"
 brief wrong wrong.txt "proof: test -f typo.txt"; "$C" launch wrong >/dev/null; made wrong wrong.txt one >/dev/null 2>&1; cd "$FAKE_HOME/shop/wrong"; ok "a wrong proof command: the way to mend it is said" 1 "ctl restart" "$C" check; cd "$T/shop"
-sed -i.bak 's/^proof: .*/proof: test -f wrong.txt/' .control/live/workers/wrong/BRIEF.md; ok "  restart takes the mended one, and says so" 0 "now: test -f wrong.txt" "$C" restart wrong; cd "$FAKE_HOME/shop/wrong"; ok "  it passes" 0 "PROOF PASSED" "$C" check; cd "$T/shop"
+sed -i.bak 's/^proof: .*/proof: test -f wrong.txt/' .control/live/workers/wrong/BRIEF.md; ok "  another one in the brief needs control's word" 2 "now: test -f wrong.txt" "$C" restart wrong; ok "  with it, restart takes it" 0 "is working" "$C" restart wrong --proof-ok "a typo of mine"; cd "$FAKE_HOME/shop/wrong"; ok "  it passes" 0 "PROOF PASSED" "$C" check; cd "$T/shop"
 brief deaf deaf.txt; FAKE_NO_START=1 "$C" launch deaf >/dev/null 2>&1; ok "the app did not answer: no second chat by a second launch" 2 "ctl restart deaf" "$C" launch deaf; ok "  restart does it" 0 "is working" "$C" restart deaf
 # --- every merge goes live
 start one; cutter; conf MAX_WORKERS 30; conf LINE main; conf LIVE ""; conf RELEASE_CMD true; begin ball prices.txt; finish ball prices.txt 's/a=1/a=3/'
@@ -420,6 +431,7 @@ begin twice prices.txt; finish twice prices.txt 's/b=1/b=2/'; echo main > "$T/cu
 ok "cut, then the worker hands in more: first things first" 2 "ctl release go" "$C" merge twice --yes "yes"; ok "  the first part goes live" 0 "is live" "$C" release go; ok "  and comes back whole" 0 "taken back" "$C" release back --yes "back"; ok "  to the state before it" 1 - sh -c "git show main:prices.txt | grep -q b=2"
 begin word page.txt; finish word page.txt 's/hello/hi/'; begin other other.txt; made other other.txt one; echo x >> prices.txt; ok "unsaved edits hold a merge back" 1 "unsaved changes" "$C" merge word --yes "yes"; git checkout -q prices.txt
 ok "  the next one is not held up" 0 "is live" "$C" merge other --yes "yes"; "$C" release done "looked at the page" >/dev/null
+sed -i.bak 's/"state": "merged"/"state": "ready"/' .control/live/workers/other/worker.json; ok "killed before the worker was marked as merged: he is not asked again" 2 "merged already" "$C" merge other
 conf RELEASE_CMD false; ok "the push fails" 1 "release 04 is NOT live" "$C" merge word --yes "yes"; conf RELEASE_CMD true; "$C" release back --yes "back" >/dev/null
 begin last last.txt; made last last.txt one; ok "  the next release has its own number" 0 "Release 05 is live" "$C" merge last --yes "yes"
 
