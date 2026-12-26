@@ -75,6 +75,7 @@ def settle():
     if r["state"] == "backing":
         if not c.git_ok("merge-base", "--is-ancestor", r["back"], c.conf("LIVE") or c.conf("LINE")):  # nothing moved: it is as live as it was
             r["state"] = r.pop("was", "open")
+            r.pop("back")
             put(r)
     elif r.get("worker") and not r.get("new"):  # a merge that goes live by itself
         new = merged_as(r)
@@ -152,8 +153,8 @@ def unasked(tip):
     return found
 
 
-def first_ask(tip):
-    for w in unasked(tip):
+def first_ask(tip, but=""):
+    for w in [w for w in unasked(tip) if w["worker"] != but]:
         raise c.Stop("%s is on %s, and ctl did not put it there: nobody asked what a merge must pass. First: %sctl merge %s (or: ctl close %s --drop \"<why>\")" % (
             w["worker"], c.conf("LINE"), "" if w["state"] == "ready" else "it hands in (ctl ready), then ", w["worker"], w["worker"]), 2)
 
@@ -161,18 +162,21 @@ def first_ask(tip):
 def along(d, r, tip, own=""):
     """Every merge goes live, and with it all that came onto the line by hand since the last release (`own`: this worker's work did, in that commit). Gives
     the commit his users have now; stops until each worker in it was asked about, and until he said yes to all of it, not only to this one."""
-    at = (r.get("back") or r.get("new") or "") if r.get("state") in ("done", "taken back") else ""
-    if not at or not c.git_ok("merge-base", "--is-ancestor", at, tip):
-        at = c.sha(own + "^1") if own else tip  # no release before this one: nobody can know
-    rows = [x.split(" ", 1) for x in c.git("log", "--first-parent", "--format=%H %s", "%s..%s" % (at, tip)).splitlines()]
-    more = [x for x in rows if x[0] != own and [f for _, f in c.changed(x[0] + "^1", x[0]) if not c.matches(f, c.globs("PROTECTED"))]]  # control's own papers aside
-    if not own and not more:
-        return tip
-    first_ask(tip)
+    at = r.get({"done": "new", "taken back": "back" if r.get("back") else "new"}.get(r.get("state"), "")) or ""
+    first_ask(tip, "" if own else d["worker"])  # its own work was asked about by the gate just now
+    more = []
+    if at and not c.git_ok("merge-base", "--is-ancestor", at, tip):
+        more, at = ["- the last release (%s) is not in %s any more: somebody rewrote it, so nobody can list what is new" % (at[:9], c.conf("LINE"))], ""
+    if not at:
+        at = c.sha(own + "^1") if own else tip
+    for row in c.git("log", "--first-parent", "--format=%H %s", "%s..%s" % (at, tip)).splitlines():
+        commit, text = row.split(" ", 1)
+        if commit != own and [f for _, f in c.changed(commit + "^1", commit) if not c.matches(f, [".control/"])]:  # the kit's own folder is no part of the product
+            more.append("- %s (%s)" % (text, commit[:9]))
     if more and d.get("shown") != tip:
         c.change(d["worker"], shown=tip)
-        need_yes("release", "with %s this goes live too, because it is on %s already:\n%s" % (d["worker"], c.conf("LINE"), "\n".join("- %s (%s)" % (x[1], x[0][:9]) for x in more)), "")
-    return at
+        need_yes("release", "with %s this goes live too, because it is on %s already:\n%s" % (d["worker"], c.conf("LINE"), "\n".join(more)), "")
+    return at if own or more else tip
 
 
 def last_good(r, old):
@@ -295,10 +299,14 @@ def merge(worker, outside="", protected=False, yes="", fixes=""):
         def mark(tip=line, own="", **more):
             """Right before the line moves: this commit passed the gate, and what is live now, so that a cut run still knows its way back."""
             c.not_stopped()
-            c.change(worker, passed=[x for x in d.get("passed") or [] if x != sha] + [sha])
+            passed, r = [x for x in d.get("passed") or [] if x != sha] + [sha], rel()
+            if own:  # it is on the line already: written first, so that two that came by hand do not wait for each other
+                c.change(worker, passed=passed)
+            last = r.get("last") or {} if r.get("state") == "going" else {k: v for k, v in r.items() if k != "last"}  # going: a retry of this very merge
+            old = last_good(last, along(d, last, tip, own)) if by_itself else ""
+            c.change(worker, passed=passed)
             if by_itself:
-                last = {k: v for k, v in rel().items() if k != "last"}
-                going(dict(more, n=number(), old=last_good(last, along(d, last, tip, own)), new="", worker=worker, sha=sha, last=last), yes)
+                going(dict(more, n=number(), old=old, new="", worker=worker, sha=sha, last=last), yes)
         try:
             new = (merge_pr if c.pr_style() else merge_local)(d, sha, line, files, unmoved, mark)
         except c.Stop:
@@ -373,12 +381,13 @@ def merge_local(d, sha, line, files, unmoved, mark):
     """Combine, check the combination, and only then move the line. The line never holds a state nobody checked."""
     worker = d["worker"]
     if c.git_ok("merge-base", "--is-ancestor", sha, line):
-        if sha not in (d.get("passed") or []):  # by hand, so nobody checked the two together
+        if c.read(os.path.join(c.LIVE, ".checked")).strip() != line:  # by hand, or more came since: nobody checked this very state
             merge_folder(line)
             packages()
             if check_folder(MERGE, "merge " + worker, os.path.join(c.worker_dir(worker), "merge-check.log"), work.proof_of(d))["rc"]:
                 raise c.Stop("RED: %s holds it already and does not pass its check. Mend it first: ctl send %s \"%s is red with your work in it: merge it in, mend it, ready again\"" % (
                     c.conf("LINE"), worker, c.conf("LINE")))
+            c.write(os.path.join(c.LIVE, ".checked"), line + "\n")
         return line  # an earlier run was cut after the line had moved
     merge_folder(line)
     both = try_merge(sha, "Merge %s: %s" % (worker, d["ready"]["line"][:200]))
