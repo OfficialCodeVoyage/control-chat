@@ -434,7 +434,9 @@ def going(r, yes):
 
 def finish(r, yes=""):
     """The live branch has it. Now what makes it live for his users, then the paper. The command failed: it is not live, and the state says so."""
-    if r.get("strange") and not yes.strip():
+    if r.get("strange") and (not yes.strip() or r.get("shown") != r["strange"]):  # a yes said before these commits were named is no yes to them
+        r["shown"] = r["strange"]
+        put(r)
         raise c.Stop("GitHub merged pull request %s with commits on top that nobody checked or reviewed. Read them: git diff %s %s. Then ask the owner. He says yes to them: "
                      "ctl release go --yes \"<his words>\". Otherwise: ctl release back" % (r["pr"], r["head"][:9], r["strange"][:9]), 4)
     if r.pop("strange", ""):

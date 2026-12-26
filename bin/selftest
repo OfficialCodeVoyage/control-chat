@@ -230,7 +230,7 @@ pr six 6.txt; pr seven 7.txt; touch "$GH_BARE/queue"; "$C" merge six --yes "yes"
 rm "$GH_BARE/queue"; gh pr merge six --squash --match-head-commit "$(git -C "$GH_BARE" rev-parse six)"; ok "  GitHub merged it: live, no second yes" 0 "is live" "$C" merge six; "$C" release done "looked at the page" >/dev/null
 turn seven; touch "$GH_BARE/queue"; "$C" merge seven --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue"; gh pr close seven; pr eight 8.txt; ok "one is thrown out of the queue and closed: the next one goes" 0 "is live" "$C" merge eight --yes "yes"; "$C" release done "looked at the page" >/dev/null
 pr nine 9.txt; touch "$GH_BARE/queue"; "$C" merge nine --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue" "$T/net"; (cd "$FAKE_HOME/shop/nine" && echo slipped > in.txt && git add . && git commit -qm slipped && git push -q origin nine); gh pr merge nine --squash --match-head-commit "$(git -C "$GH_BARE" rev-parse nine)"
-ok "GitHub merged more than was handed in: it goes no further" 4 "nobody checked" "$C" merge nine --yes "yes"; ok "  the push did not run" 4 "nobody checked" "$C" release go
+ok "GitHub merged more than was handed in: a yes from before does not count" 4 "nobody checked" "$C" release go --yes "yes"; ok "  it goes no further" 4 "nobody checked" "$C" merge nine
 touch "$T/net"; ok "  only on his new yes" 0 "is live" "$C" release go --yes "I read them, fine"
 else
 begin ball prices.txt; begin word page.txt; work ball prices.txt 's/a=1/a=2/'; "$C" check >/dev/null
