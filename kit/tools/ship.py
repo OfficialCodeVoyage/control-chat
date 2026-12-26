@@ -228,7 +228,7 @@ def gate(d, r, outside, protected, fixes):
                      "  ctl send %s \"%s has work of yours that your branch does not show: fetch, merge %s into your branch, check, ready again\"" % (worker, c.conf("LINE"), worker, c.conf("LINE"), c.line_ref()), 2)
     if there and sha not in (d.get("passed") or []) or came:  # all of it since its launch; that may list too much (what it took in from the line), never too little
         base = d["base"]
-    rows = c.changed("%s...%s" % (base, sha))
+    rows = [(how, f) for f, how in sorted({f: how for start in (base, line) for how, f in c.changed("%s...%s" % (start, sha))}.items())]  # also what it puts back to how it was
     files = [f for _, f in rows]
     c.say("%s changes %d files:\n%s" % (worker, len(files), "\n".join("  %s  %s" % row for row in rows[:80])))
     if len(rows) > 80:
