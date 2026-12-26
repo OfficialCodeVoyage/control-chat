@@ -34,10 +34,14 @@ def take_over():
 def create(worker, branch, base):
     path = os.path.join(os.environ["FAKE_HOME"], c.conf("PROJECT"), worker)
     c.git("worktree", "add", "-q", "-b", branch, path, base)
+    if os.environ.get("FAKE_CUT"):
+        os.kill(os.getpid(), 9)
     return path, branch
 
 
 def start(d, title, prompt_file, model, effort):
+    if os.environ.get("FAKE_NO_START"):
+        raise c.Stop("the app did not answer")
     put(d["path"], state="working", minutes=0, prompt=c.read(prompt_file))
     return {"dispatch": "d1", "task": "t1", "terminal": "x", "question": None, "got": "%s %s" % (model, effort)}
 

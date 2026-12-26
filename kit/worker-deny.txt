@@ -4,8 +4,8 @@ all ctl launch*
 all ctl close*
 all ctl takeover*
 all gh pr merge*
-all gh pr * merge*
-all gh api *pulls*merge*
+all gh pr -* merge*
+all gh api *pulls/*/merge*
 all git push *--force*
 all git push -f*
 all git push * -f

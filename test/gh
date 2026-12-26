@@ -40,6 +40,8 @@ else:
     p = found[-1]
     head = p.get("was") or git("rev-parse", p["head"])
     if a[1] == "view":
+        if os.environ.get("GH_STOP"):  # the owner says stop while GitHub is being asked
+            open(os.environ["GH_STOP"], "w").write("wait")
         print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[] if p["checks"] == "NONE" else [{"name": "ci", "conclusion": p["checks"] if p["checks"] != "PENDING" else ""}])))
     elif a[1] == "update-branch":
         git("update-ref", "refs/heads/" + p["head"], merged(head, p["baseRefName"], [head, git("rev-parse", p["baseRefName"])], "Update branch"))
@@ -47,12 +49,16 @@ else:
     elif a[1] == "merge":
         if flag("--match-head-commit") != head:
             sys.exit("head moved")
+        if os.path.exists(BARE + "/refuse"):
+            sys.exit("the base branch policy prohibits the merge")
         if os.path.exists(BARE + "/queue"):  # a merge queue: accepted, not merged yet
             sys.exit(0)
         base = git("rev-parse", p["baseRefName"])
         new = merged(base, head, [base] if "--squash" in a else [base, head], "PR %d" % p["number"])
         git("update-ref", "refs/heads/" + p["baseRefName"], new)
         p.update(state="MERGED", was=head, mergeCommit={"oid": new})
+    elif a[1] == "close":
+        p["state"] = "CLOSED"
     elif a[1] == "checks":  # only here: the test decides what GitHub's check says
         p["checks"] = a[3]
 json.dump(prs, open(FILE, "w"))

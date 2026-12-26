@@ -87,7 +87,7 @@ def look(root):
         rules = json.loads(run("gh", "api", "repos/%s/rules/branches/%s" % (slug, main), timeout=20) or "[]")
         checks = [k["context"] for r in rules if isinstance(r, dict) and r.get("type") == "required_status_checks"
                   for k in r["parameters"].get("required_status_checks", [])]
-        jobs = [j for t in flows.values() for j in re.findall(r"^  ([\w-]*(?:success|required|gate)[\w-]*):[^\n]*\n((?:    .*\n|\s*\n)*)", t + "\n", re.M)]
+        jobs = [j for t in (flows[f] for f in ci) for j in re.findall(r"^  ([\w-]*(?:success|required|gate)[\w-]*):[^\n]*\n((?:    .*\n|\s*\n)*)", t + "\n", re.M)]
         sure = [(re.search(r"^    name:\s*[\"']?(.+?)[\"']?\s*$", body, re.M) or [0, j])[1] for j, body in jobs
                 if re.search(r"^    if:.*(always|cancelled)\(\)", body, re.M) and re.search(r"needs\.[\w*-]+\.result|toJSON\(needs\)", body)]
         s["CI_CHECK"] = checks[0] if checks else sure[0] if sure else ""
@@ -127,9 +127,12 @@ def look(root):
         elif tests:
             facts.append("tests: `%s run %s` (GitHub runs them; a worker runs only the related ones)" % (tool, tests))
         build = "%s run build" % tool if "build" in scripts else ""
-        # the main folder's packages are copied (quick) only when its lock file is the same one; what was set up for which lock file is noted, so a new one installs again
-        setup.append(('cmp -s {0} node_modules/.set-up-for || {{ rm -rf node_modules; {{ cmp -s {0} "$MAIN/{0}" && cp -cR "$MAIN/node_modules" node_modules 2>/dev/null; }} || {1}; }} '
-                      '&& mkdir -p node_modules && cp {0} node_modules/.set-up-for').format(lock, install) if lock else
+        # What was set up for which lock file is noted in the folder's own git folder, so a new lock file installs again. The main folder's packages are
+        # copied (quick) only when its lock file is the same one AND they were installed after it last changed; else they are the old ones.
+        mark = {"npm": ".package-lock.json", "pnpm": ".modules.yaml", "yarn": ".yarn-state.yml", "bun": ""}[tool]
+        setup.append(('m="$(git rev-parse --git-path set-up-for)"; cmp -s {0} "$m" || {{ rm -rf node_modules; {{ cmp -s {0} "$MAIN/{0}" && [ -e "$MAIN/node_modules/{2}" ] '
+                      '&& ! [ "$MAIN/{0}" -nt "$MAIN/node_modules/{2}" ] && cp -cR "$MAIN/node_modules" node_modules 2>/dev/null; }} || {{ rm -rf node_modules; {1}; }}; }} '
+                      '&& cp {0} "$m"').format(lock, install, mark) if lock else
                      '[ -d node_modules ] || cp -cR "$MAIN/node_modules" node_modules 2>/dev/null || %s' % install)
         deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
         facts.append("JavaScript, %s: %s" % (tool, ", ".join("%s %s" % (d, deps[d]) for d in ("next", "react", "vue", "svelte", "expo", "electron", "express", "typescript") if d in deps) or "plain"))
@@ -155,12 +158,12 @@ def look(root):
     wanted = [x.strip() for x in read(os.path.join(root, ".worktreeinclude")).splitlines() if x.strip() and not x.startswith("#")]
     for f in wanted or [x for x in (".env.local", ".env") if has(x) and x not in tracked]:
         if re.match(r"^[\w./-]+$", f):
-            setup.append('[ -e "%s" ] || { mkdir -p "%s"; cp "$MAIN/%s" "%s"; }' % (f, os.path.dirname(f) or ".", f, f))
+            setup.append('[ -e "%s" ] || ! [ -e "$MAIN/%s" ] || { mkdir -p "%s" && cp "$MAIN/%s" "%s"; }' % (f, f, os.path.dirname(f) or ".", f, f))
     if any(".env" in x for x in setup):
         facts.append("workers get a copy of the local env file (never printed, never committed)")
         if not wanted:
             unsure.append("a new worker folder gets a copy of your env file: fine? If it holds LIVE keys, take that out of WORKER_SETUP")
-    s["WORKER_SETUP"] = "; ".join(setup)
+    s["WORKER_SETUP"] = " && ".join("{ %s; }" % x for x in setup)  # one step fails: the whole set-up says so
 
     # where it runs
     host = next((h for f, h in ((".vercel", "Vercel"), ("vercel.json", "Vercel"), ("netlify.toml", "Netlify"), ("fly.toml", "Fly"), ("render.yaml", "Render"),

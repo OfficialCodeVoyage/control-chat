@@ -45,27 +45,76 @@ def put(r):
 
 
 def went(r):
-    """Did the live branch take this release already?"""
-    return bool(r.get("new")) and c.git_ok("merge-base", "--is-ancestor", r["new"], live_ref())
+    """Did the live branch take this release already? GitHub's own word counts too: a merge queue may squash."""
+    return bool(r.get("landed") or r.get("new") and c.git_ok("merge-base", "--is-ancestor", r["new"], live_ref()))
 
 
 def again(r):
-    """The word that finishes a release or a take-back that was cut in the middle, or whose command failed."""
+    """The word that leads on from a release or a take-back that is not finished."""
+    if r.get("by_hand"):
+        return "take it back by hand (%s), then ctl release done \"taken back: <what you saw>\"" % (c.conf("WAY_BACK") or "WAY_BACK in control.conf is empty")
     if r.get("state") == "backing":
         return "ctl release back"
     return "ctl merge " + r["worker"] if r.get("worker") and not r.get("new") else "ctl release go"
 
 
+def settle():
+    """The record, brought in line with what git and GitHub really hold. A run that was cut, or a move that git refused, left more on file than
+    it did; the truth is looked up, never guessed, so one ctl word always leads on. Only for whoever holds the merge lock."""
+    r = rel()
+    if r.get("state") not in ("going", "backing") or r.get("by_hand"):
+        return r
+    if c.pr_style():
+        c.git("fetch", "-q", "origin", c.conf("LIVE") or c.conf("LINE"))
+    if r["state"] == "backing":
+        if not c.git_ok("merge-base", "--is-ancestor", r["back"], c.conf("LIVE") or c.conf("LINE")):  # nothing moved: it is as live as it was
+            r["state"] = r.pop("was", "open")
+            put(r)
+    elif r.get("worker") and not r.get("new"):  # a merge that goes live by itself
+        new = merged_as(r)
+        if new:
+            r["new"] = new
+            put(r)
+            d = c.load(r["worker"], must=False)
+            if d and d["state"] == "ready" and d["ready"]["sha"] == r["sha"]:
+                c.change(r["worker"], state="merged", merged={"sha": r["sha"], "as": new, "at": c.stamp()})
+        elif new == "":
+            r = r.get("last") or {}
+            put(r)
+    elif not went(r):
+        state = pull(r["pr"])["state"] if c.pr_style() else "not moved"
+        if state == "MERGED":
+            r["landed"] = True
+        elif state != "OPEN":  # open: perhaps in GitHub's merge queue
+            r["state"] = "planned"
+        put(r)
+    return r
+
+
+def merged_as(r):
+    """The commit in which the line took this worker's work, "" when it did not, None while GitHub may still do it."""
+    line = c.sha(c.line_ref())
+    if c.pr_style():
+        p = pull(r["pr"])
+        if p["state"] == "MERGED" and p["headRefOid"] != r.get("head"):
+            c.say("WARNING: GitHub merged pull request %s with commits on top that nobody checked (%s, not %s): look at them now" % (r["pr"], p["headRefOid"][:9], r.get("head", "")[:9]))
+        return (p.get("mergeCommit") or {}).get("oid") or line if p["state"] == "MERGED" else None if p["state"] == "OPEN" else ""
+    if not c.git_ok("merge-base", "--is-ancestor", r["sha"], line):
+        return ""
+    way = c.git("rev-list", "--first-parent", "--reverse", "%s..%s" % (r["old"], line)).split()
+    return next((x for x in way if c.git_ok("merge-base", "--is-ancestor", r["sha"], x)), line)
+
+
 # ---------------------------------------------------------------- merge
-def gate(d, outside, protected, fixes):
+def gate(d, r, outside, protected, fixes):
     """The checks both styles share. Prints the file list: control reads it, every time."""
-    worker, r = d["worker"], rel()
+    worker = d["worker"]
     if d["kind"] != "code" or d["state"] != "ready":
         raise c.Stop("%s is %s (%s): only finished code merges" % (worker, d["state"], d["kind"]), 2)
     if r.get("state") == "open":
         raise c.Stop("release %s is open: look at the live product and close it first (ctl release done \"...\")" % r["n"], 2)
     if r.get("state") in ("going", "backing") and again(r) != "ctl merge " + worker:
-        raise c.Stop("release %s was cut in the middle: finish it first: %s" % (r["n"], again(r)), 2)
+        raise c.Stop("release %s is not finished: %s" % (r["n"], again(r)), 2)
     sha = d["ready"]["sha"]
     tip = c.sha("refs/heads/" + d["branch"])
     if tip != sha:
@@ -76,6 +125,9 @@ def gate(d, outside, protected, fixes):
     c.say("%s changes %d files:\n%s" % (worker, len(files), "\n".join("  %s  %s" % row for row in rows[:80])))
     if len(rows) > 80:
         c.say("  ... and %d more: git diff --stat %s...%s" % (len(rows) - 80, line[:9], sha[:9]))
+    if c.git_ok("merge-base", "--is-ancestor", sha, line):
+        c.say("It is on %s already: an earlier run was cut after that." % c.conf("LINE"))
+        return sha, line, files
     if (d.get("checked") or {}).get("proof"):
         c.say("Its proof passed on this commit: " + d["checked"]["proof"])
     for key in ("RISKY", "PROTECTED"):
@@ -138,34 +190,37 @@ def verdicts(worker):
 
 def merge(worker, outside="", protected=False, yes="", fixes=""):
     with c.lock("merge", wait=False):
-        d, before = c.load(worker), rel()
-        sha, line, files = gate(d, outside, protected, fixes)
-        by_itself = not c.conf("LIVE")  # no live branch: this merge is a release
-        cut = before if before.get("state") == "going" and before.get("sha") == sha else {}
-        if by_itself and not cut:
+        r = settle()
+        d, by_itself = c.load(worker), not c.conf("LIVE")  # no live branch: this merge is a release
+        if r.get("state") == "going" and r.get("new") and r.get("worker") == worker and (d.get("ready") or {}).get("sha") == r["sha"]:
+            return finish(r)  # an earlier run was cut after the line had moved
+        sha, line, files = gate(d, r, outside, protected, fixes)
+        said = r.get("words", "") if r.get("state") == "going" and r.get("sha") == sha else ""  # his yes to exactly this, from a run that was cut
+        yes = yes or said
+        if by_itself:
             need_yes("release", "%s goes live: %s" % (worker, d["ready"]["line"]), yes)
-        yes = yes or cut.get("words", "")
         need_yes("merge", "%s goes onto %s: %s" % (worker, c.conf("LINE"), d["ready"]["line"]), yes)
 
         def unmoved():
-            """It is certain that the line has not moved: what a cut run wrote down goes, the release before is the last one again."""
+            """It is certain that the line did not take it: the release before is the last one again."""
             if by_itself and rel().get("state") == "going":
                 put(rel().get("last") or {})
 
-        def mark():
+        def mark(old=line, **more):
             """Right before the line moves: what is live now, so that a cut run still knows its way back."""
-            c.not_stopped()
             if by_itself:
-                going({"n": number(), "old": line, "new": "", "worker": worker, "sha": sha, "last": rel()}, yes)
+                last = {k: v for k, v in rel().items() if k != "last"}
+                going(dict(more, n=number(), old=old, new="", worker=worker, sha=sha, last=last), yes)
         try:
             new = (merge_pr if c.pr_style() else merge_local)(d, sha, line, files, unmoved, mark)
         except c.Stop:
             if not c.pr_style():
                 unmoved()
             raise
-        r = rel()
-        if by_itself and r.get("state") == "going":
-            r["new"] = new
+        if by_itself and new != line:
+            if rel().get("state") != "going":  # GitHub had merged it before we could write it down
+                mark(old=c.sha(new + "^") or line)
+            r = dict(rel(), new=new)
             put(r)
         c.change(worker, state="merged", merged={"sha": sha, "as": new, "at": c.stamp()})
         c.log("merged %s (%s) onto %s as %s%s%s" % (worker, sha[:9], c.conf("LINE"), new[:9], ", outside its files: " + outside if outside else "",
@@ -174,7 +229,7 @@ def merge(worker, outside="", protected=False, yes="", fixes=""):
         try:
             warn(new)
         finally:
-            if by_itself and r.get("state") == "going":
+            if by_itself and new != line:
                 finish(r)
 
 
@@ -227,7 +282,6 @@ def merge_local(d, sha, line, files, unmoved, mark):
     worker = d["worker"]
     if c.git_ok("merge-base", "--is-ancestor", sha, line):
         return line  # an earlier run was cut after the line had moved
-    unmoved()
     merge_folder(line)
     both = try_merge(sha, "Merge %s: %s" % (worker, d["ready"]["line"][:200]))
     if both:
@@ -244,6 +298,7 @@ def merge_local(d, sha, line, files, unmoved, mark):
         raise c.Stop("RED together with the newest %s. The line did not move. Send it back:\n  ctl send %s \"Your work passes alone and fails "
                      "together with the newest %s: merge that in, fix, ready again. Output: %s\""
                      % (c.conf("LINE"), worker, c.conf("LINE"), os.path.join(c.worker_dir(worker), "merge-check.log")))
+    c.not_stopped()
     mark()
     move(c.conf("LINE"), r["sha"], line)
     c.write(os.path.join(c.LIVE, ".checked"), r["sha"] + "\n")
@@ -289,8 +344,15 @@ def pull(number):
     return json.loads(gh("pr", "view", str(number), "--json", "number,state,headRefOid,baseRefName,statusCheckRollup,url,isDraft,mergeCommit"))
 
 
-def green(p, worker=""):
+def green(p, worker="", unchecked=""):
+    """unchecked: control's reason why a release request that GitHub checks nothing on may go: each change in it was checked on its way to the line."""
     ok, wait, red = required(p)
+    if not worker and not red and wait and "start" in wait[0]:
+        if unchecked:
+            c.log("release request %s goes without a check of its own: %s" % (p["number"], unchecked))
+            return
+        raise c.Stop("no check has started on the release request %s. Wait a minute, then again. GitHub never checks requests to %s? Then: ctl release go "
+                     "--no-checks-ok \"<how you know that %s is green>\"" % (p["number"], c.conf("LIVE"), c.conf("LINE")), 75)
     if red:
         raise c.Stop("RED on GitHub: %s (%s).%s" % (", ".join(red), p["url"], " Send it back: ctl send %s \"...\"" % worker if worker else ""))
     if wait:
@@ -311,9 +373,14 @@ def only_line_on_top(head, sha, line):
     return True
 
 
-def really_merged(number, then):
-    """GitHub's merge commit. A project with a merge queue answers "fine" long before it merges."""
+def github_merges(number, how, head, then, refused):
+    """GitHub merges exactly this commit. Its merge commit; a refusal (then `refused` puts the record right); or "wait": with a merge queue GitHub
+    answers "fine" long before it merges."""
+    rc, out, err = c.run(["gh", "pr", "merge", str(number), "--" + how, "--match-head-commit", head])
     p = pull(number)
+    if p["state"] != "MERGED" and rc:
+        refused()
+        raise c.Stop("GitHub refused to merge pull request %s: %s" % (number, (err or out).strip()[:400]))
     if p["state"] != "MERGED":
         raise c.Stop("GitHub took pull request %s into its merge queue; it is not merged yet. Wait in the background (`gh pr view %s --json state`), then again: %s" % (number, number, then), 75)
     return (p.get("mergeCommit") or {}).get("oid") or ""
@@ -327,10 +394,11 @@ def merge_pr(d, sha, line, files, unmoved, mark):
             c.git("fetch", "-q", "origin", ref, ok=False)
     same = only_line_on_top(p["headRefOid"], sha, line)
     if p["state"] == "MERGED" and same:
-        return (p.get("mergeCommit") or {}).get("oid") or line  # an earlier run was cut after GitHub had merged
+        return (p.get("mergeCommit") or {}).get("oid") or c.sha(c.line_ref())  # an earlier run was cut after GitHub had merged
+    if p["state"] != "MERGED":
+        unmoved()
     if p["state"] != "OPEN" or p["isDraft"]:
         raise c.Stop("pull request %s is %s%s" % (p["number"], p["state"], ", a draft" if p["isDraft"] else ""), 2)
-    unmoved()
     if not same:
         raise c.Stop("the pull request shows %s, READY was for %s: it must run `ctl ready` again" % (p["headRefOid"][:9], sha[:9]), 2)
     if not c.git_ok("merge-base", "--is-ancestor", line, p["headRefOid"]):
@@ -341,9 +409,9 @@ def merge_pr(d, sha, line, files, unmoved, mark):
         raise c.Stop("the newest %s went into the pull request first; GitHub checks it again. Wait with `gh pr checks %s --watch` in the "
                      "background, then run the same merge again." % (c.conf("LINE"), p["number"]), 75)
     green(p, d["worker"])
-    mark()
-    gh("pr", "merge", str(p["number"]), "--" + c.conf("MERGE_METHOD"), "--match-head-commit", p["headRefOid"])
-    new = really_merged(p["number"], "ctl merge " + d["worker"])
+    c.not_stopped()
+    mark(pr=p["number"], head=p["headRefOid"])
+    new = github_merges(p["number"], c.conf("MERGE_METHOD"), p["headRefOid"], "ctl merge " + d["worker"], unmoved)
     c.git("fetch", "-q", "origin", c.conf("LINE"))
     if c.git("branch", "--show-current", ok=False) == c.conf("LINE"):
         c.git("merge", "-q", "--ff-only", c.line_ref(), ok=False)
@@ -365,15 +433,16 @@ def going(r, yes):
 
 def finish(r):
     """The live branch has it. Now what makes it live for his users, then the paper. The command failed: it is not live, and the state says so."""
+    paper = os.path.join(c.LIVE, "releases", r["n"] + ".md")
+    if not os.path.exists(paper):
+        write_paper(r, paper)
     path = after(r, r["old"], r["new"])
     if path:
         raise c.Stop("RELEASE_CMD failed, so release %s is NOT live, though %s has it: %s\nMend the reason, then again: ctl release go. Or give it up: ctl release back" % (r["n"], live_ref(), path))
     r.update(state="open", at=c.stamp())
-    r.pop("last", None)
+    for k in ("last", "by_hand", "was"):
+        r.pop(k, None)
     put(r)
-    paper = os.path.join(c.LIVE, "releases", r["n"] + ".md")
-    if not os.path.exists(paper):
-        write_paper(r, paper)
     c.log("release %s is live: %s to %s%s" % (r["n"], r["old"][:9], r["new"][:9], ', his yes: "%s"' % r["words"] if r.get("words") else ""))
     c.say("Release %s is live. Now go through %s, then: ctl release done \"<what you checked>\". Until then nothing merges.\nWay back: ctl release back" % (r["n"], paper))
 
@@ -388,22 +457,22 @@ def write_paper(r, paper):
     return changes
 
 
-def release(word="plan", text="", yes=""):
+def release(word="plan", text="", yes="", unchecked=""):
     if word not in ("plan", "go", "done", "back"):
         raise c.Stop("ctl release plan | go | done \"<what you checked>\" | back", 2)
     with c.lock("merge", wait=False):
-        {"plan": plan, "go": go, "done": lambda *_: done(text), "back": back}[word](yes)
+        if c.pr_style():
+            c.git("fetch", "-q", "origin", c.conf("LIVE") or c.conf("LINE"))
+        r = settle()
+        {"plan": lambda: plan(r), "go": lambda: go(r, yes, unchecked), "done": lambda: done(r, text), "back": lambda: back(r, yes)}[word]()
 
 
-def plan(_=""):
+def plan(r):
     """What would go live, on paper: the changes, the way back, the check. Changes nothing."""
-    r = rel()
     if r.get("state") == "open":
         raise c.Stop("release %s is still open: one at a time" % r["n"], 2)
-    if c.pr_style():
-        c.git("fetch", "-q", "origin", c.conf("LIVE") or c.conf("LINE"))
     if r.get("state") == "backing" or r.get("state") == "going" and (went(r) or not c.conf("LIVE")):
-        raise c.Stop("release %s was cut in the middle: finish it first: %s" % (r["n"], again(r)), 2)
+        raise c.Stop("release %s is not finished: %s" % (r["n"], again(r)), 2)
     if not c.conf("LIVE"):
         raise c.Stop("this project has no LIVE branch: each merge goes live by itself, `ctl merge` opens the release", 2)
     new, old = c.fresh_line(papers=True), c.sha(live_ref())
@@ -412,18 +481,18 @@ def plan(_=""):
     if not c.git_ok("merge-base", "--is-ancestor", old, new) and not c.pr_style():
         raise c.Stop("%s has commits that %s lacks: merge %s into %s first" % (c.conf("LIVE"), c.conf("LINE"), c.conf("LIVE"), c.conf("LINE")))
     os.makedirs(os.path.join(c.LIVE, "releases"), exist_ok=True)
-    n = r["n"] if r.get("state") in ("planned", "going") else number()
-    r = {"n": n, "state": "planned", "old": old, "new": new, "at": c.stamp()}
+    fresh = r.get("state") not in ("planned", "going")
+    n = number() if fresh else r["n"]
+    r = {"n": n, "state": "planned", "old": old, "new": new, "at": c.stamp(), "last": {k: v for k, v in r.items() if k != "last"} if fresh else r.get("last")}
     paper = os.path.join(c.LIVE, "releases", n + ".md")
     changes = write_paper(r, paper)
     put(r)
     c.say("Release %s, planned (nothing has changed yet). Goes live:\n%s\nWay back: %s stays at hand as the last good state.\nPaper: %s" % (n, changes, old[:9], paper))
 
 
-def go(yes):
-    r = rel()
-    if c.pr_style():
-        c.git("fetch", "-q", "origin", c.conf("LIVE") or c.conf("LINE"))
+def go(r, yes, unchecked=""):
+    if r.get("by_hand"):  # he wants it after all
+        return finish(r)
     if r.get("state") == "going":  # an earlier run was cut, or its command failed: look at what is live before doing anything twice
         if went(r):
             return finish(r)
@@ -445,12 +514,21 @@ def go(yes):
         p = pull(found[0]["number"])
         if p["headRefOid"] != r["new"]:
             raise c.Stop("the request shows %s, planned was %s: plan again" % (p["headRefOid"][:9], r["new"][:9]), 2)
-        green(p)
+
+        def unmoved():
+            put(dict(r, state="planned"))
+        try:
+            green(p, unchecked=unchecked)
+        except c.Stop as e:
+            if e.code != 75:
+                unmoved()  # red: it does not go, and the line is free for what mends it
+            raise
         r["pr"] = p["number"]
         c.not_stopped()
         going(r, yes)
-        gh("pr", "merge", str(p["number"]), "--merge", "--match-head-commit", r["new"])
-        really_merged(p["number"], "ctl release go")
+        github_merges(p["number"], "merge", r["new"], "ctl release go", unmoved)
+        r["landed"] = True
+        put(r)
     else:
         if c.read(os.path.join(c.LIVE, ".checked")).strip() != r["new"]:
             merge_folder(r["new"])
@@ -483,50 +561,56 @@ def after(r, old, new):
     return ""
 
 
-def done(text):
-    r = rel()
-    if r.get("state") != "open":
+def done(r, text):
+    hand = r.get("by_hand")
+    if r.get("state") != "open" and not hand:
         raise c.Stop("release %s is not live yet: %s" % (r["n"], again(r)) if r.get("state") in ("going", "backing") else "no release is open", 2)
     if len(text) < 10:
         raise c.Stop("say what you looked at on the live product: ctl release done \"<what you checked and saw>\"", 2)
-    rc, path = command("LIVE_CHECK", r, r["old"], r["new"])
+    rc, path = command("LIVE_CHECK", r, *((r["new"], r["old"]) if hand else (r["old"], r["new"])))
     if rc:
-        raise c.Stop("not closed: LIVE_CHECK fails on the live product (%s). Broken? ctl release back. The check itself is wrong? mend LIVE_CHECK in control.conf" % path)
-    r.update(state="done", checked=text)
+        raise c.Stop("not closed: LIVE_CHECK fails on the live product (%s). %s. The check itself is wrong? mend LIVE_CHECK in control.conf"
+                     % (path, "Is the old version really back?" if hand else "Broken? ctl release back"))
+    for k in ("back_words", "by_hand", "was"):
+        r.pop(k, None)
+    r.update(state="taken back" if hand else "done", checked=text)
     put(r)
     paper = os.path.join(c.LIVE, "releases", r["n"] + ".md")
     c.write(paper, c.read(paper) + "\nClosed %s. Checked: %s\n" % (c.stamp(), text))
-    c.log("release %s closed: %s" % (r["n"], text))
+    c.log("release %s %s: %s" % (r["n"], "taken back by hand" if hand else "closed", text))
 
 
-def back(yes):
+def back(r, yes):
     """Put the last good state back as a NEW commit on top: nothing is rewritten, and the line learns it too. His users come first: the live branch,
     then RELEASE_CMD, and only then the line. Each step is on file, so the same word finishes a run that was cut."""
-    r = rel()
-    if c.pr_style():
-        c.git("fetch", "-q", "origin", c.conf("LIVE") or c.conf("LINE"))
+    if r.get("state") == "planned" and (r.get("last") or {}).get("state") == "done":
+        r = r["last"]  # the next one is only on paper; plan it again afterwards
     if r.get("state") not in ("open", "done", "backing") and not (r.get("state") == "going" and went(r)):
         raise c.Stop("there is no release to take back", 2)
+    yes = yes or r.get("back_words", "")
     if c.pr_style():
-        c.say("The way back for release %s (before it, live was %s):\n1. %s\n2. Then take the one bad change out of the line: `gh pr revert <its number>`, "
-              "merge that like any work, release.\n3. ctl release done \"taken back: <why>\"" % (r["n"], r["old"][:9], c.conf("WAY_BACK") or "WAY_BACK is not set in control.conf"))
+        need_yes("back", "Release %s is taken back: the product returns to the state before it." % r["n"], yes)
+        failed = r["state"] == "going"
+        r.update(state="backing", by_hand=True, back_words=yes)
+        put(r)
+        c.say("The way back for release %s (before it, live was %s):\n1. %s%s\n2. ctl release done \"taken back: <what you saw>\"; from then on work merges again.\n"
+              "3. Take the bad change out of the line: `gh pr revert <its number>`, merge that like any work, release." % (
+                  r["n"], r["old"][:9], "RELEASE_CMD failed, so his users may still have the version before: look first. If not: " if failed else "",
+                  c.conf("WAY_BACK") or "WAY_BACK is not set in control.conf"))
         return
     branch = c.conf("LIVE") or c.conf("LINE")
     tip = c.sha(branch)
-    cut = r["state"] == "backing" and (tip == r["tip"] or c.git_ok("merge-base", "--is-ancestor", r["back"], tip))
-    yes = yes or (r.get("back_words", "") if cut else "")
     need_yes("back", "Release %s is taken back: the product returns to the state before it." % r["n"], yes)
-    if not cut:
+    if r["state"] != "backing":
         since = [f for _, f in c.changed(r["new"], tip)]
         if not c.git_ok("merge-base", "--is-ancestor", r["new"], tip) or [f for f in since if not c.matches(f, c.globs("PROTECTED"))]:
             raise c.Stop("%s moved on after release %s (%s): take the one change out with a worker instead" % (branch, r["n"], tip[:9]))
         tree = c.git("merge-tree", "--write-tree", "--merge-base=" + r["new"], tip, r["old"]).splitlines()[0]  # control's own papers since then stay
         new = c.git("commit-tree", tree, "-p", tip, "-m", "Take back release %s: the state of %s again" % (r["n"], r["old"][:9]))
-        r.update(state="backing", back=new, tip=tip, back_words=yes, at=c.stamp())
+        r.update(state="backing", was=r["state"], back=new, back_words=yes, at=c.stamp())
         put(r)
+        move(branch, new, tip)
     new = r["back"]
-    if not c.git_ok("merge-base", "--is-ancestor", new, branch):
-        move(branch, new, r["tip"])
     path = after(r, r["new"], new)
     if path:
         raise c.Stop("RELEASE_CMD failed: %s holds the old state again, but it is NOT live: %s\nMend the reason, then again: ctl release back" % (branch, path))

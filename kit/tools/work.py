@@ -115,7 +115,7 @@ def launch(worker):
     with c.lock("launch of " + worker, wait=False):
         b = brief_check(worker)
         old = c.load(worker, must=False)
-        if old and old.get("state") not in ("closed", "failed") and (old.get("path") or old.get("state") != "starting"):
+        if old and old.get("state") != "closed" and (old.get("path") or old.get("state") not in ("starting", "failed")):
             raise c.Stop("`%s` is open already (%s): `ctl send %s` or `ctl restart %s`" % (worker, old["state"], worker, worker), 2)
         busy = [x for x in c.workers(("starting", "working", "asking", "ready")) if x["worker"] != worker and (x["state"] != "ready" or x["kind"] == "code")]  # unmerged work counts
         busy = [x for x in busy if x["state"] != "ready" or x["worker"] != b.get("reviews")]  # but it is at rest while its own reviewer reads it
@@ -134,10 +134,12 @@ def launch(worker):
         L = c.launcher()
         c.change(worker, kind=b["kind"], files=b["files"], reviews=b.get("reviews"), base=base, minutes=int(b["minutes"]), state="starting", path=None,
                  started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None,
-                 review=b.get("review"), proof=b.get("proof", "").strip("`"))
+                 review=b.get("review"), proof=bare(b.get("proof", "")))
         try:
             branch = b.get("branch") or worker
-            path = folder_of(branch) if old else ""  # an earlier launch of this worker was cut right after its folder was made
+            path = folder_of(branch) if old else ""  # an earlier launch was cut right after it had made the folder: only that one is taken up again
+            if path and (os.path.realpath(path) == os.path.realpath(c.ROOT) or c.sha("HEAD", cwd=path) != old.get("base") or c.git("status", "--porcelain", cwd=path)):
+                raise c.Stop("the branch `%s` is in use in %s, and that is not this worker's folder: pick another `branch:` in the brief" % (branch, path), 2)
             if path:
                 base = old.get("base") or base
             else:
@@ -346,7 +348,12 @@ def check_folder(path, label, logfile, proof=""):
 
 def proof_of(d):
     """The proof command as it stood when control launched the job; one that control added later counts too. The worker cannot soften it."""
-    return d.get("proof") or c.brief(d["worker"]).get("proof", "").strip("`")
+    return d.get("proof") or bare(c.brief(d["worker"]).get("proof", ""))
+
+
+def bare(command):
+    """A command without the pair of backticks somebody put around it; backticks inside it belong to it."""
+    return command[1:-1] if len(command) > 2 and command[0] == command[-1] == "`" and command.count("`") == 2 else command
 
 
 def check():
@@ -444,6 +451,10 @@ def close(worker, drop=""):
         head = c.sha("HEAD", cwd=path)
         if head and not c.git("for-each-ref", "--contains", head, "--count=1", "refs/heads", "refs/remotes"):
             raise c.Stop("not closed: no branch holds the commit this folder stands on (%s), so it would be lost. Keep it: git -C %s branch %s-rest" % (head[:9], shlex.quote(path), worker))
+    import ship
+    r = ship.rel()
+    if r.get("state") == "going" and r.get("worker") == worker and not r.get("new"):
+        raise c.Stop("not closed: its merge was cut in the middle. First: %s" % ship.again(r))
     if d["state"] in ("working", "asking") and not drop:
         raise c.Stop("not closed: %s is still %s. Wait for its READY, or `ctl close %s --drop \"<why>\"`." % (worker, d["state"], worker))
     if d["kind"] == "code" and not (d.get("ready") or {}).get("nothing") and d.get("branch"):

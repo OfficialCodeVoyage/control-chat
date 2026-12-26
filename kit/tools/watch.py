@@ -13,7 +13,7 @@ QUIET = 3  # minutes a chat may rest without READY before that is news
 
 def picture():
     """Every open worker with what the app says about its chat right now: working, idle, prompt, gone."""
-    open_ones = c.workers()
+    open_ones = c.workers(c.OPEN + ("failed",))
     seen = c.launcher().agents() if open_ones else {}
     for d in open_ones:
         d["chat"] = seen.get(os.path.realpath(d.get("path") or "/none"), {"state": "gone", "minutes": 0, "last": ""})
@@ -67,7 +67,9 @@ def owed(open_ones):
                     "product, then ctl release done \"<what you checked>\"" % (rel["n"], rel.get("at"))))
     elif rel.get("state") in ("going", "backing") and not c.running("merge"):
         import ship
-        out.append((0, "cut %s %s" % (rel["n"], rel.get("at")), 9, "release %s was cut in the middle, or its command failed: nobody knows yet what his users see\n    -> %s" % (rel["n"], ship.again(rel))))
+        out.append((0, "cut %s %s" % (rel["n"], rel.get("at")), 9, "%s\n    -> %s" % (
+            "release %s is being taken back by hand" % rel["n"] if rel.get("by_hand") else
+            "%s %s was cut in the middle, or its command failed: nobody knows yet what his users see" % ("the take-back of release" if rel["state"] == "backing" else "release", rel["n"]), ship.again(rel))))
     return [x[1:] for x in sorted(out, key=lambda x: x[0])]
 
 
@@ -133,7 +135,7 @@ def eta(d):
     return "~%d min" % left if left > 0 else "late: was due %d min ago" % -left
 
 
-WORDS = {"asking": "waits for an answer", "ready": "finished, waits for control", "merged": "merged, to be closed", "starting": "starting"}
+WORDS = {"asking": "waits for an answer", "ready": "finished, waits for control", "merged": "merged, to be closed", "starting": "starting", "failed": "did not start"}
 
 
 def status():

@@ -81,6 +81,11 @@ def main(argv):
     mine = {l.split("=")[0] for l in init.read(os.path.join(target, "control.conf")).splitlines() if "=" in l and l[0].isalpha()}
     if keys - mine:
         print("new settings you can add to control.conf (see templates/control.conf): " + ", ".join(sorted(keys - mine)))
+    for l in init.read(os.path.join(target, "control.conf")).splitlines():
+        if l.split("=")[0] in ("RISKY", "PROTECTED"):
+            for x in l.split("=", 1)[1].split(" # ")[0].split(","):
+                if " " in x.strip() and not os.path.exists(os.path.join(top, x.strip())):
+                    print("LOOK: %s in control.conf: `%s`: names are divided by commas only, so this protects nothing if it is meant as several" % (l.split("=")[0], x.strip()))
     if not dry:
         init.stamp_kit(target)
         with open(os.path.join(target, "live", "kit-source"), "w") as f:
