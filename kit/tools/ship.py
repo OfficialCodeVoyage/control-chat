@@ -127,6 +127,21 @@ def came_in(sha, since, tip):
     return next((x for x in way if c.git_ok("merge-base", "--is-ancestor", sha, x)), tip)
 
 
+def shows(x, sha, line, base):
+    """Does the READY commit show all that `x`, merged by hand, brought onto the line? Not when the branch undid or rewrote it since: the line has it still."""
+    if c.git_ok("merge-base", "--is-ancestor", line, sha):
+        return True  # it holds the whole line, so its own list of files names everything
+    if not c.sha(x):
+        return False
+    if only_line_on_top(x, sha, line):
+        return True
+
+    def at(commit, f):
+        return c.git("rev-parse", "-q", "--verify", "%s:%s" % (commit, f), ok=False)
+    since = base if c.git_ok("merge-base", "--is-ancestor", x, line) else line
+    return all(at(sha, f) in (at(x, f), at(line, f)) for _, f in c.changed("%s...%s" % (since, x)))
+
+
 def unasked(tip):
     """[(worker, its commits)]: the open workers of whom something is in `tip` that never passed the gate: somebody merged it by hand, all or a part, finished or not. Not seen: a
     branch that git only moved forward to (no merge commit) while its worker still works; that looks like a worker who took in the line."""
@@ -208,10 +223,9 @@ def gate(d, r, outside, protected, fixes):
     line = c.fresh_line(papers=True)
     base, there = line, c.git_ok("merge-base", "--is-ancestor", sha, line)
     came = [x for w, own in unasked(line) if w["worker"] == worker for x in own]
-    other = [x for x in came if not c.sha(x) or not c.git_ok("merge-base", "--is-ancestor", x, sha) and not only_line_on_top(x, sha, line)]
-    if other:  # rewritten since: nobody would look at what is really on the line
-        raise c.Stop("somebody merged %s of %s by hand, and its READY does not hold that: ctl send %s \"%s is on %s already: git fetch, merge that commit into your branch, check, ready again\""
-                     % (other[0][:9], worker, worker, other[0], c.conf("LINE")), 2)
+    if [x for x in came if not shows(x, sha, line, d["base"])]:
+        raise c.Stop("a part of %s was merged by hand, and %s holds more of it than its READY shows, so nobody would look at that. Send it back:\n"
+                     "  ctl send %s \"%s has work of yours that your branch does not show: fetch, merge %s into your branch, check, ready again\"" % (worker, c.conf("LINE"), worker, c.conf("LINE"), c.line_ref()), 2)
     if there and sha not in (d.get("passed") or []) or came:  # all of it since its launch; that may list too much (what it took in from the line), never too little
         base = d["base"]
     rows = c.changed("%s...%s" % (base, sha))
