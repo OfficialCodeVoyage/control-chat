@@ -423,7 +423,7 @@ def pull_request(d, tip, bad):
         bad.append("the pull request goes to %s, it must go to %s" % (p["baseRefName"], c.conf("LINE")))
     else:
         import ship
-        _, wait, red = ship.required(p)
+        _, wait, red, _ = ship.required(p)
         if red:
             bad.append("red on GitHub: %s (%s). Mend it, `ctl check`, push, then ready again" % (", ".join(red), p["url"]))
         elif wait:

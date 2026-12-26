@@ -97,7 +97,7 @@ def merged_as(r):
     if c.pr_style():
         p = pull(r["pr"])
         if p["state"] == "MERGED" and p["headRefOid"] != r.get("head"):
-            c.say("WARNING: GitHub merged pull request %s with commits on top that nobody checked (%s, not %s): look at them now" % (r["pr"], p["headRefOid"][:9], r.get("head", "")[:9]))
+            r["strange"] = p["headRefOid"]  # finish() lets it go no further without a new yes
         return (p.get("mergeCommit") or {}).get("oid") or line if p["state"] == "MERGED" else None if p["state"] == "OPEN" else ""
     if not c.git_ok("merge-base", "--is-ancestor", r["sha"], line):
         return ""
@@ -319,11 +319,11 @@ def move(branch, new, old):
 
 
 def required(p):
-    """(passed, still running, red) of the checks a merge waits for: CI_CHECK, or all of them when it is empty. The one named check must have
+    """(passed, still running, red, none at all?) of the checks a merge waits for: CI_CHECK, or all of them when it is empty. The one named check must have
     passed: "skipped" is what GitHub says when the tests before it failed. CI_CHECK=none: this project has no check on GitHub."""
     want, ok, wait, red = c.conf("CI_CHECK"), [], [], []
     if want == "none":
-        return ok, wait, red
+        return ok, wait, red, False
     for s in p.get("statusCheckRollup") or []:
         name = s.get("name") or s.get("context") or "?"
         if want and name != want:
@@ -335,9 +335,10 @@ def required(p):
             wait.append(name)
         else:
             red.append(name if state in ("FAILURE", "ERROR") else "%s (%s)" % (name, state.lower()))
-    if not ok + wait + red:
+    none = not ok + wait + red
+    if none:
         wait.append("%s (not started)" % want if want else "no check has started yet; does GitHub check nothing here? then CI_CHECK=none")
-    return ok, wait, red
+    return ok, wait, red, none
 
 
 def pull(number):
@@ -346,8 +347,8 @@ def pull(number):
 
 def green(p, worker="", unchecked=""):
     """unchecked: control's reason why a release request that GitHub checks nothing on may go: each change in it was checked on its way to the line."""
-    ok, wait, red = required(p)
-    if not worker and not red and wait and "start" in wait[0]:
+    ok, wait, red, none = required(p)
+    if none and not worker:
         if unchecked:
             c.log("release request %s goes without a check of its own: %s" % (p["number"], unchecked))
             return
@@ -431,8 +432,15 @@ def going(r, yes):
     put(r)
 
 
-def finish(r):
+def finish(r, yes=""):
     """The live branch has it. Now what makes it live for his users, then the paper. The command failed: it is not live, and the state says so."""
+    if r.get("strange") and not yes.strip():
+        raise c.Stop("GitHub merged pull request %s with commits on top that nobody checked or reviewed. Read them: git diff %s %s. Then ask the owner. He says yes to them: "
+                     "ctl release go --yes \"<his words>\". Otherwise: ctl release back" % (r["pr"], r["head"][:9], r["strange"][:9]), 4)
+    if r.pop("strange", ""):
+        c.log("release %s holds commits that nobody had checked, his yes: \"%s\"" % (r["n"], yes))
+        r["words"] = yes
+        put(r)
     paper = os.path.join(c.LIVE, "releases", r["n"] + ".md")
     if not os.path.exists(paper):
         write_paper(r, paper)
@@ -440,8 +448,7 @@ def finish(r):
     if path:
         raise c.Stop("RELEASE_CMD failed, so release %s is NOT live, though %s has it: %s\nMend the reason, then again: ctl release go. Or give it up: ctl release back" % (r["n"], live_ref(), path))
     r.update(state="open", at=c.stamp())
-    for k in ("last", "by_hand", "was"):
-        r.pop(k, None)
+    r.pop("last", None)
     put(r)
     c.log("release %s is live: %s to %s%s" % (r["n"], r["old"][:9], r["new"][:9], ', his yes: "%s"' % r["words"] if r.get("words") else ""))
     c.say("Release %s is live. Now go through %s, then: ctl release done \"<what you checked>\". Until then nothing merges.\nWay back: ctl release back" % (r["n"], paper))
@@ -491,11 +498,16 @@ def plan(r):
 
 
 def go(r, yes, unchecked=""):
-    if r.get("by_hand"):  # he wants it after all
-        return finish(r)
+    if r.get("by_hand"):
+        need_yes("release", "Release %s was being taken back; it goes live after all." % r["n"], yes)
+        r.update(state="going", words=yes)
+        for k in ("by_hand", "was", "back_words"):
+            r.pop(k, None)
+        put(r)
+        return finish(r, yes)
     if r.get("state") == "going":  # an earlier run was cut, or its command failed: look at what is live before doing anything twice
         if went(r):
-            return finish(r)
+            return finish(r, yes)
         if not c.conf("LIVE"):
             raise c.Stop("release %s was cut before its merge was through: %s" % (r["n"], again(r)), 2)
         r["state"] = "planned"

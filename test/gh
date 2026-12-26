@@ -42,7 +42,7 @@ else:
     if a[1] == "view":
         if os.environ.get("GH_STOP"):  # the owner says stop while GitHub is being asked
             open(os.environ["GH_STOP"], "w").write("wait")
-        print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[] if p["checks"] == "NONE" else [{"name": "ci", "conclusion": p["checks"] if p["checks"] != "PENDING" else ""}])))
+        print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[] if p["checks"] == "NONE" else [{"name": "start-ci" if p["checks"] == "START" else "ci", "conclusion": p["checks"] if p["checks"] not in ("PENDING", "START") else ""}])))
     elif a[1] == "update-branch":
         git("update-ref", "refs/heads/" + p["head"], merged(head, p["baseRefName"], [head, git("rev-parse", p["baseRefName"])], "Update branch"))
         p["checks"] = "PENDING"

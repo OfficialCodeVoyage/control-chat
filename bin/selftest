@@ -208,6 +208,7 @@ pr one 1.txt; "$C" merge one >/dev/null; "$C" release plan >/dev/null; "$C" rele
 ok "the release request is red: it does not go" 1 "RED" "$C" release go --yes "go"
 pr two 2.txt; ok "  the line is free for what mends it" 0 "two is on main" "$C" merge two; "$C" release plan >/dev/null; gh pr checks main NONE
 ok "GitHub checks nothing on the request: said, with the way on" 75 "no-checks-ok" "$C" release go --yes "go"
+conf CI_CHECK ""; gh pr checks main START; ok "  a check that runs is waited for, whatever it is called" 75 "still runs: start-ci" "$C" release go --yes "go" --no-checks-ok "main is green"; conf CI_CHECK ci; gh pr checks main NONE
 touch "$GH_BARE/refuse"; ok "GitHub refuses the release" 1 "prohibits" "$C" release go --yes "go" --no-checks-ok "main is green"; rm "$GH_BARE/refuse"
 ok "  it is only planned again" 0 '"planned"' cat .control/live/release.json
 export GH_STOP="$T/shop/.control/live/STOP"; ok "stop said while GitHub is asked" 4 "the owner stopped" "$C" release go --yes "go" --no-checks-ok "main is green"; unset GH_STOP; rm .control/live/STOP
@@ -217,6 +218,7 @@ ok "then it is live on GitHub, but the push fails" 1 "NOT live" "$C" release go 
 pr three 3.txt; ok "  nothing merges" 2 "release go" "$C" merge three
 ok "  given up: the way back by hand" 0 "host rollback" "$C" release back --yes "back"
 ok "  next says it" 0 "taken back by hand" "$C" next
+ok "  live after all: only on a new yes" 4 "YES" "$C" release go; "$C" release go --yes "after all" >/dev/null 2>&1; "$C" release back --yes "no, back" >/dev/null
 ok "  closed when the old version is seen" 0 - "$C" release done "taken back: the old page is there"
 ok "  and work merges again" 0 "three is on main" "$C" merge three
 # every merge goes live
@@ -226,7 +228,10 @@ ok "  the next one is not held up" 0 "is live" "$C" merge five --yes "yes"; "$C"
 gh pr close four; ok "  a closed request is said" 2 "CLOSED" "$C" merge four --yes "yes"; "$C" close four --drop "closed" >/dev/null
 pr six 6.txt; pr seven 7.txt; touch "$GH_BARE/queue"; "$C" merge six --yes "yes" >/dev/null 2>&1; ok "one waits in the merge queue: the next one waits too" 2 "ctl merge six" "$C" merge seven --yes "yes"
 rm "$GH_BARE/queue"; gh pr merge six --squash --match-head-commit "$(git -C "$GH_BARE" rev-parse six)"; ok "  GitHub merged it: live, no second yes" 0 "is live" "$C" merge six; "$C" release done "looked at the page" >/dev/null
-turn seven; touch "$GH_BARE/queue"; "$C" merge seven --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue"; gh pr close seven; pr eight 8.txt; ok "one is thrown out of the queue and closed: the next one goes" 0 "is live" "$C" merge eight --yes "yes"
+turn seven; touch "$GH_BARE/queue"; "$C" merge seven --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue"; gh pr close seven; pr eight 8.txt; ok "one is thrown out of the queue and closed: the next one goes" 0 "is live" "$C" merge eight --yes "yes"; "$C" release done "looked at the page" >/dev/null
+pr nine 9.txt; touch "$GH_BARE/queue"; "$C" merge nine --yes "yes" >/dev/null 2>&1; rm "$GH_BARE/queue" "$T/net"; (cd "$FAKE_HOME/shop/nine" && echo slipped > in.txt && git add . && git commit -qm slipped && git push -q origin nine); gh pr merge nine --squash --match-head-commit "$(git -C "$GH_BARE" rev-parse nine)"
+ok "GitHub merged more than was handed in: it goes no further" 4 "nobody checked" "$C" merge nine --yes "yes"; ok "  the push did not run" 4 "nobody checked" "$C" release go
+touch "$T/net"; ok "  only on his new yes" 0 "is live" "$C" release go --yes "I read them, fine"
 else
 begin ball prices.txt; begin word page.txt; work ball prices.txt 's/a=1/a=2/'; "$C" check >/dev/null
 ok "no pull request: not ready" 2 "no open pull request" "$C" ready "ball costs 2"
