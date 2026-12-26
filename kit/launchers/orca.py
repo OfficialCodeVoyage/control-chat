@@ -168,9 +168,17 @@ def agents():
 
 
 def screen(d, lines=20):
+    """What its terminal shows; a worker that Orca runs as a chat without a terminal: the last things it said and did."""
     show = orca("orchestration", "worker-show", "--dispatch", d["dispatch"], must=False)
-    r = orca("terminal", "read", "--terminal", show.get("terminal") or d["terminal"], "--screen")
+    at = show.get("terminal") or d.get("terminal")
+    r = orca("terminal", "read", "--terminal", at, "--screen", must=False) if at else {}
     rows = [x.rstrip() for x in (r.get("terminal") or {}).get("tail", [])]
+    if not rows:
+        r = orca("orchestration", "worker-read", "--dispatch", d["dispatch"], "--limit", "20")
+        for m in (r.get("transcript") or {}).get("messages", []):
+            for b in m.get("blocks", []):
+                text = b.get("text") or b.get("output") or "%s: %s" % (b.get("name"), (b.get("input") or {}).get("description", ""))
+                rows += ["%s  %s" % (m.get("role"), x) for x in str(text).splitlines()[-6:]]
     return [x for x in rows if x.strip() and not set(x.strip()) <= set("─ ")][-lines:]
 
 

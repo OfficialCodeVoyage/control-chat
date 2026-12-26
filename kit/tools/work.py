@@ -133,7 +133,8 @@ def launch(worker):
         word, effort = b["model"].split()
         L = c.launcher()
         c.change(worker, kind=b["kind"], files=b["files"], reviews=b.get("reviews"), base=base, minutes=int(b["minutes"]), state="starting", path=None,
-                 started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None)
+                 started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None,
+                 review=b.get("review"), proof=b.get("proof", "").strip("`"))
         try:
             branch = b.get("branch") or worker
             path = folder_of(branch) if old else ""  # an earlier launch of this worker was cut right after its folder was made
@@ -250,7 +251,7 @@ def send(worker, text, answers=False):
         if now.get("question") != d.get("question"):
             got.pop("question", None)
         waits = [q for q in now["asks"] if q["stopped"] and not q.get("answered") and q["text"] not in [x["text"] for x in d["asks"]]]
-        return dict(got, state="asking" if waits else "working")
+        return dict(got, state="asking" if waits else "working", **({"ready": None} if now.get("kind") == "review" else {}))  # asked again: its old verdict is void
     was = (d.get("ready") or {}).get("at")
     new = c.change(worker, edit=after, now=None, noted=c.stamp())
     c.log("%s to %s: %s" % ("answer" if answers else "note", worker, text[:140]))
@@ -285,7 +286,7 @@ def sent(worker):
         pointer = f[:-3] + ".pointer"
         text = " ".join(c.read(pointer if os.path.exists(pointer) else f).split())
         arrived = text in heard
-        read_it = (f if os.path.exists(pointer) else os.path.join(c.worker_dir(worker), "BRIEF.md")) in opened
+        read_it = (os.path.basename(f) if os.path.exists(pointer) else "BRIEF.md") in opened
         close = not arrived and text[:40] in heard  # only the start: every note ends in the same words
         bad += close
         c.say("%-14s %s" % (os.path.basename(f), "CHANGED ON THE WAY: stop, tell the owner" if close else
@@ -335,7 +336,6 @@ def check_folder(path, label, logfile, proof=""):
     secs = int((c.now() - t0).total_seconds())
     tail = "\n".join(c.read(logfile).splitlines()[-25:])
     c.say("%s\nCHECK %s on %s in %d s (whole output: %s)" % (tail, "PASSED" if rc == 0 else "FAILED, exit %d" % rc, tip[:9], secs, logfile))
-    proof = proof.strip("`")
     if proof and not rc:
         log2 = logfile[:-4] + "-proof.log"
         rc = heavy(label + " proof", ["/bin/bash", "-c", proof], cwd=path, logfile=log2, timeout=int(c.conf("CHECK_TIMEOUT_MINUTES")) * 60)
@@ -343,9 +343,14 @@ def check_folder(path, label, logfile, proof=""):
     return {"sha": tip, "rc": rc, "at": c.stamp(), "seconds": secs, "proof": proof}
 
 
+def proof_of(d):
+    """The proof command as it stood when control launched the job; one that control added later counts too. The worker cannot soften it."""
+    return d.get("proof") or c.brief(d["worker"]).get("proof", "").strip("`")
+
+
 def check():
     d = c.my_worker()
-    r = check_folder(d["path"], d["worker"], os.path.join(c.worker_dir(d["worker"]), "check.log"), c.brief(d["worker"]).get("proof", ""))
+    r = check_folder(d["path"], d["worker"], os.path.join(c.worker_dir(d["worker"]), "check.log"), proof_of(d))
     c.change(d["worker"], checked=r)
     return 1 if r["rc"] else 0
 
@@ -371,7 +376,7 @@ def ready(line, nothing=False):
             bad.append("no commit of yours on the branch. Nothing had to change? say so: ctl ready \"<why>\" --nothing")
         elif (d.get("checked") or {}).get("sha") != tip or d["checked"]["rc"]:
             bad.append("the check has not passed on your last commit %s: run `ctl check` first" % tip[:9])
-        elif c.brief(worker).get("proof", "").strip("`") != d["checked"].get("proof", ""):
+        elif proof_of(d) != d["checked"].get("proof", ""):
             bad.append("the proof command in your brief has not run yet: `ctl check` runs it")
         else:
             both = c.clash(c.fresh_line(), tip)

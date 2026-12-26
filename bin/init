@@ -88,10 +88,12 @@ def look(root):
         checks = [k["context"] for r in rules if isinstance(r, dict) and r.get("type") == "required_status_checks"
                   for k in r["parameters"].get("required_status_checks", [])]
         jobs = [j for t in flows.values() for j in re.findall(r"^  ([\w-]*(?:success|required|gate)[\w-]*):[^\n]*\n((?:    .*\n|\s*\n)*)", t + "\n", re.M)]
-        sure = [(re.search(r"^    name:\s*[\"']?(.+?)[\"']?\s*$", body, re.M) or [0, j])[1] for j, body in jobs if re.search(r"^    if:.*(always|cancelled)\(\)", body, re.M)]
+        sure = [(re.search(r"^    name:\s*[\"']?(.+?)[\"']?\s*$", body, re.M) or [0, j])[1] for j, body in jobs
+                if re.search(r"^    if:.*(always|cancelled)\(\)", body, re.M) and re.search(r"needs\.[\w*-]+\.result|toJSON\(needs\)", body)]
         s["CI_CHECK"] = checks[0] if checks else sure[0] if sure else ""
         if jobs and not checks and not sure:
-            unsure.append("the job `%s` gathers the other checks but is skipped when one of them fails, so every check counts instead (CI_CHECK empty). Give it `if: always()` to use it" % jobs[0][0])
+            unsure.append("the job `%s` seems to gather the other checks, but it is skipped or passes when one of them fails, so every check counts instead (CI_CHECK empty). "
+                          "To use it, give it `if: always()` and a step that fails unless every needs.<job>.result is success" % jobs[0][0])
         s["MERGE_METHOD"] = "squash" if info.get("allow_squash_merge", True) else "merge"
         s["NEEDS_YES"] = "release"
         facts.append("ships by pull request to `%s` on GitHub (%s), checks: %s" % (main, "private" if info.get("private", True) else "PUBLIC", ", ".join(ci)))

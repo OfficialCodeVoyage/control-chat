@@ -72,8 +72,9 @@ ok "init finds the check" 0 "CHECK=bash check.sh" grep CHECK= "$T/shop/.control/
 ok "init a second project" 0 "Written:" "$here/bin/init" "$T/game"
 ok "init refuses twice" 2 "exists already" "$here/bin/init" "$T/game"
 project flow; mkdir -p .github/workflows; git remote add origin https://github.com/nobody-here-x/flow.git; printf 'on:\n  pull_request:\njobs:\n  test:\n    runs-on: x\n  ci-success:\n    needs: test\n    runs-on: x\n' > .github/workflows/c.yml; git add .
-ok "a check that is skipped when the tests fail is not picked" 0 "is skipped when one of them fails" "$here/bin/init" "$T/flow" --dry-run
-printf '    if: always()\n    name: "all green"\n' >> .github/workflows/c.yml; ok "  with if: always() it is, by the name GitHub shows" 0 "CI_CHECK=all green" "$here/bin/init" "$T/flow" --dry-run
+ok "a check that is skipped when the tests fail is not picked" 0 "it is skipped or passes when one of them fails" "$here/bin/init" "$T/flow" --dry-run
+printf '    if: always()\n    name: "all green"\n' >> .github/workflows/c.yml; ok "  nor one that always passes" 0 "it is skipped or passes" "$here/bin/init" "$T/flow" --dry-run
+printf '    steps:\n      - run: test "${{ needs.test.result }}" = success\n' >> .github/workflows/c.yml; ok "  one that looks at the others is, by the name GitHub shows" 0 "CI_CHECK=all green" "$here/bin/init" "$T/flow" --dry-run
 cd "$T/game" && setup && git add .control && git commit -qm kit
 cd "$T/shop" && setup && git add .control && git commit -qm kit; C="$T/shop/.control/ctl"; P=shop
 ok "live state is not in git" 1 - git ls-files --error-unmatch .control/live/STATE.md
@@ -230,6 +231,8 @@ pr q1 q1.txt; pr q2 q2.txt; pr q3 q3.txt; touch "$GH_BARE/queue"
 ok "a merge queue: not merged yet" 75 "queue" "$C" merge q1; rm "$GH_BARE/queue"; ok "  then it is" 0 "q1 is on main" "$C" merge q1
 "$C" merge q3 >/dev/null 2>&1; gh pr checks q2 SUCCESS; "$C" merge q2 >/dev/null 2>&1; gh pr checks q2 SUCCESS; "$C" merge q2 >/dev/null; gh pr checks q3 SUCCESS; "$C" merge q3 >/dev/null 2>&1; gh pr checks q3 SUCCESS
 gh pr merge q3 --squash --match-head-commit "$(git -C "$GH_BARE" rev-parse q3)"
+pr q4 q4.txt; git -C "$GH_BARE" worktree add -q --detach "$T/evil" q4; git -C "$T/evil" merge -q --no-commit --no-ff main; echo evil > "$T/evil/pay.txt"; git -C "$T/evil" add . ; git -C "$T/evil" commit -qm "Update branch"; git -C "$GH_BARE" update-ref refs/heads/q4 "$(git -C "$T/evil" rev-parse HEAD)"
+ok "something slipped into the merge of the line: seen" 2 'must run `ctl ready` again' "$C" merge q4
 ok "the line moved twice, and the run was cut after GitHub had merged: seen" 0 "q3 is on main" "$C" merge q3
 
 elif [ "$1" = gates ]; then
@@ -252,7 +255,10 @@ brief blank "prices.txt page.txt"; ok "files without a comma between them: said"
 brief loud "page.txt" "review: Fresh"; ok "review: only self or fresh" 2 "self or fresh" "$C" brief-check loud
 begin word "page.txt" "review: fresh"; made word page.txt one
 ok "MERGE with a high finding is no verdict" 2 "FIX" reviewer r1 word "MERGE: high 2, medium 0, low 0"
-cd "$FAKE_HOME/shop/r1" && "$C" ready "MERGE: high 0, medium 0, low 1" >/dev/null; cd "$T/shop"; sleep 1.1
+ok "a reviewer is still reading: no merge" 75 "r1 is still reading" "$C" merge word
+cd "$FAKE_HOME/shop/r1" && "$C" ready "MERGE: high 0, medium 0, low 1" >/dev/null; cd "$T/shop"
+"$C" send r1 "look again at the sum" >/dev/null; "$C" close r1 --drop "took too long" >/dev/null; ok "a verdict that was asked again does not come back" 2 "needs a fresh reviewer" "$C" merge word
+reviewer r0 word "MERGE: high 0, medium 0, low 1" >/dev/null; sleep 1.1
 reviewer r2 word "FIX: high 1, medium 0, low 0" >/dev/null
 ok "the newest verdict on a commit counts" 2 "said FIX" "$C" merge word --fixes-seen "nothing changed"
 "$C" send word "fix it" >/dev/null; made word page.txt two
@@ -260,6 +266,9 @@ ok "small fixes after FIX: control reads them" 2 "changed since then: page.txt" 
 ok "  one round is enough" 0 "word is on next" "$C" merge word --fixes-seen "the one line"
 begin payer "bank/"; made payer bank/y one; reviewer r3 payer "FIX: high 1, medium 0, low 0" >/dev/null; "$C" send payer "fix it" >/dev/null; made payer bank/y two
 ok "  risky files: a fresh reviewer again" 2 "fresh reviewer" "$C" merge payer --fixes-seen "the one line"
+
+conf RISKY "bank/ pay/"; ok "a comma forgotten in RISKY: nothing merges on it" 2 "a comma is missing" "$C" merge payer; conf RISKY "pay/, bank/, Vault/"
+begin upper "vault/"; made upper vault/z one; ok "vault/ is Vault/ on a Mac" 2 "fresh reviewer" "$C" merge upper
 
 # --- his yes, his stop
 begin ball prices.txt; made ball prices.txt one; "$C" merge ball >/dev/null; "$C" release plan >/dev/null
@@ -363,7 +372,7 @@ conf CHECK "/bin/bash '$T/during.sh'"; ok "a worker's hand-in does not move the 
 
 # --- the proof command, the lesson, a log inside a heavy job
 begin proven page2.txt 'proof: grep -q two page2.txt'; made proven page2.txt one; cd "$FAKE_HOME/shop/proven"
-ok "its proof fails: said" 1 "PROOF FAILED" "$C" check; ok "  not ready" 2 "NOT READY" "$C" ready "one"
+ok "its proof fails: said" 1 "PROOF FAILED" "$C" check; ok "  not ready" 2 "NOT READY" "$C" ready "one"; sed -i.bak 's/^proof:.*/proof: true/' "$T/shop/.control/live/workers/proven/BRIEF.md"; ok "  a softer proof in the brief does not count" 1 "PROOF FAILED" "$C" check
 echo two >> page2.txt; git commit -qam two; ok "  it passes" 0 "PROOF PASSED" "$C" check; "$C" ready "two" >/dev/null
 printf '# done\nPROVEN: check\nNOT PROVEN: -\nFOR CONTROL: the page is cached for an hour\n' > "$T/shop/.control/live/workers/proven/REPORT.md"; cd "$T/shop"
 ok "  the merge shows it" 0 "grep -q two page2.txt" "$C" merge proven

@@ -4,6 +4,7 @@ import os
 import re
 
 import common as c
+import work
 from work import check_folder, shell
 
 MERGE = os.path.join(c.LIVE, "merge")  # the merge line's own folder (a worktree); nobody works in it
@@ -77,6 +78,10 @@ def gate(d, outside, protected, fixes):
         c.say("  ... and %d more: git diff --stat %s...%s" % (len(rows) - 80, line[:9], sha[:9]))
     if (d.get("checked") or {}).get("proof"):
         c.say("Its proof passed on this commit: " + d["checked"]["proof"])
+    for key in ("RISKY", "PROTECTED"):
+        lost = c.no_comma(c.globs(key), c.git("ls-files").splitlines() + files)
+        if lost:
+            raise c.Stop("%s in control.conf: a comma is missing between the names in `%s`; as it stands it protects nothing" % (key, "; ".join(lost)), 2)
     shut = [f for f in files if c.matches(f, c.globs("PROTECTED"))]
     if shut and not protected:
         raise c.Stop("it changes files only control may change: %s. Read that change yourself; is it right? then add --protected-ok" % ", ".join(shut[:8]), 2)
@@ -84,7 +89,7 @@ def gate(d, outside, protected, fixes):
     if strange and not outside:
         raise c.Stop("outside the files its brief names: %s. Fine? then add --outside-ok \"<why>\". Not fine? ctl send %s" % (", ".join(strange[:8]), worker), 2)
     risky = [f for f in files if c.matches(f, c.globs("RISKY"))]
-    if risky or c.brief(worker).get("review", "self") not in ("self", ""):
+    if risky or "fresh" in (d.get("review"), c.brief(worker).get("review")):  # as launched, or as control wrote since: the stricter one
         reviewed(worker, sha, line, files, risky, fixes)
     return sha, line, files
 
@@ -92,6 +97,9 @@ def gate(d, outside, protected, fixes):
 def reviewed(worker, sha, line, files, risky, fixes):
     """A fresh reviewer said MERGE on this very commit, or on an earlier one and control read what came after. The newest word counts."""
     fresh = "ctl new review %s-review, launch it, and merge when it says MERGE on %s" % (worker, sha[:9])
+    reading = [r["worker"] for r in c.workers(("starting", "working", "asking")) if r.get("reviews") == worker]
+    if reading:
+        raise c.Stop("%s is still reading it: wait for its verdict, or close it (ctl close %s --drop \"<why>\")" % (", ".join(reading), reading[0]), 75)
     said = verdicts(worker)
     here = [v for _, s, v in said if s == sha]
     if here and here[-1] == "MERGE":
@@ -229,7 +237,7 @@ def merge_local(d, sha, line, files, unmoved, mark):
     packages()
     if c.git("status", "--porcelain", cwd=MERGE):
         c.git("checkout", "-q", "--", ".", cwd=MERGE)
-    r = check_folder(MERGE, "merge " + worker, os.path.join(c.worker_dir(worker), "merge-check.log"), c.brief(worker).get("proof", ""))
+    r = check_folder(MERGE, "merge " + worker, os.path.join(c.worker_dir(worker), "merge-check.log"), work.proof_of(d))
     if r["rc"]:
         c.log("red: %s together with %s" % (worker, c.conf("LINE")))
         raise c.Stop("RED together with the newest %s. The line did not move. Send it back:\n  ctl send %s \"Your work passes alone and fails "
@@ -289,10 +297,14 @@ def green(p, worker=""):
 
 
 def only_line_on_top(head, sha, line):
-    """Is `head` the READY commit with nothing on top but merges of the line? That is what `gh pr update-branch` makes, once or several times."""
+    """Is `head` the READY commit with nothing on top but merges of the line? That is what `gh pr update-branch` makes, once or several times.
+    Each merge must hold exactly what git itself makes of its two sides: anything slipped into it was never checked or reviewed."""
     while head != sha:
         parents = c.git("rev-list", "--parents", "-n", "1", head, ok=False).split()[1:]
         if len(parents) != 2 or not c.git_ok("merge-base", "--is-ancestor", parents[1], line):
+            return False
+        rc, out, _ = c.run(["git", "merge-tree", "--write-tree", "--no-messages"] + parents)
+        if rc or out.split()[:1] != [c.git("rev-parse", head + "^{tree}")]:
             return False
         head = parents[0]
     return True

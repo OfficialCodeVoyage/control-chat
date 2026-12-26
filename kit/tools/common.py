@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # .control
 ROOT = os.path.dirname(KIT)  # the project's main folder
@@ -107,11 +108,17 @@ def globs(key):
     return listed(conf(key))
 
 
+def plain(name):
+    """A Mac takes Pay/ and pay/ for one folder, and has two ways to write é: neither may slip past a list."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def matches(path, patterns):
     """`dir/` and `dir` mean everything under it; `*` also crosses folders; `**/x/` also matches x at the top. `[` is a letter like any
     other (Next.js: app/[id]/)."""
+    path = plain(path)
     for p in patterns:
-        p = p.replace("[", "[[]")
+        p = plain(p).replace("[", "[[]")
         for q in (p, p[3:]) if p.startswith("**/") else (p,):
             if any(fnmatch.fnmatchcase(path, x) for x in (q, q.rstrip("/"), q.rstrip("/") + "/*")):
                 return True
