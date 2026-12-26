@@ -175,7 +175,7 @@ def look(root):
     if ".claude/bearings.json" in tracked or has("CLAUDE.md"):
         facts.append("has its own rules for agents (CLAUDE.md%s): workers load them by themselves" % (", .claude/rules/" if has(".claude/rules") else ""))
     else:
-        unsure.append("no CLAUDE.md: set the project's base up first with the project foundation (new-project-foundation, one prompt), or go on without")
+        unsure.append("no CLAUDE.md: set the project's base up first with the project foundation (the public repo claude-code-project-foundation), or go on without")
     for f, t in ((".claude/guard-push.json", "a push guard"), (".husky", "commit hooks"), (".pre-commit-config.yaml", "commit hooks")):
         if has(f):
             facts.append("has %s (%s): never go round it" % (t, f))

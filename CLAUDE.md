@@ -8,4 +8,4 @@
   Prefer a refusal in the tool over a sentence in a document.
 - A tool's message says in plain words what is wrong and the exact next command.
 - After any change: `bin/selftest` (all pass). A change of `launchers/orca.py`, `START.md` or `RUNBOOK.md` is proven only by a real run with a toy project.
-- Before each push `bin/private-scan`: no names of products or customers, no email, no key, no absolute home path. The repo is private and stays private.
+- Before each push `bin/private-scan`: no names of products or customers, no email, no key, no absolute home path. The repo is public (since 26 Dec 2026): what is pushed cannot be taken back.

@@ -30,7 +30,7 @@ Do steps 1 to 5 without asking; then ask once.
 4. **Make it true.** Correct `.control/control.conf` and `.control/PROJECT.md`: what the project is, what must never break, the lines `init` got wrong. Run
    the check once (`.control/ctl heavy check <the CHECK command>`): it must pass on the code as it is. It fails? Say so; no worker can prove
    anything until it is green, so that is the first job. No check at all: a small one is the first job.
-   A project without CLAUDE.md: the project foundation (`new-project-foundation`, its own one prompt) sets the base up; propose it, do not do it here.
+   A project without CLAUDE.md: the project foundation (the public repo `claude-code-project-foundation`) sets the base up; propose it, do not do it here.
 5. **Become control.** `.control/ctl takeover`, then `.control/ctl doctor`, and settle what it says.
 6. **Ask once.** One block, at most five questions, your recommendation first, so that "all as recommended" is a full answer. Usually: how work goes live and
    what needs his yes; anything `init` was unsure of that you could not settle; what must never be touched; his first wishes. Skip what you know.

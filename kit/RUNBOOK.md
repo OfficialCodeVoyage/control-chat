@@ -33,8 +33,8 @@ Plain words, typos and half sentences count. Say in one line how you understood 
 | "take it back" | `ctl release back`, first of all else. Then find out why |
 | "all as recommended", or answers | write his words into PROJECT.md (decisions that last) or answer the worker (`ctl answer`) |
 | "yes", "ok" | answers only your last question |
-| "clean up" | `ctl close` for everything merged; old branches and folders: his `/wrapup sweep` |
-| "switch", "new chat" | hand over (below). He wants a prompt to paste? his `/handoffprompt` |
+| "clean up" | `ctl close` for everything merged; old branches and folders: his `/wrapup sweep`, if he has that command |
+| "switch", "new chat" | hand over (below). He wants a longer prompt to paste? his `/handoffprompt`, if he has that command |
 | "update the kit" | `<kit folder>/bin/update .` (the folder is in `live/kit-source`), do what it says at the end |
 | "from now on ...", "never ..." | a decision: into PROJECT.md, dated, his words. All workers read it |
 
