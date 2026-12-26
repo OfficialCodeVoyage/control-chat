@@ -102,10 +102,16 @@ def start(d, title, prompt_file, model, effort):
             "got": "%s %s" % (r.get("model"), r.get("effort"))}
 
 
+def end(d):
+    """Close a worker's chat. Orca has two words for it: stop ends one that still works (and leaves a finished one open), release closes a finished one."""
+    if d.get("dispatch"):
+        for word in ("worker-stop", "worker-release"):
+            orca("orchestration", word, "--dispatch", d["dispatch"], must=False)
+
+
 def stop(d):
     """End the worker's old chat before a second one opens in its folder. Not proven gone: a refusal, never a guess."""
-    if d.get("dispatch"):
-        orca("orchestration", "worker-stop", "--dispatch", d["dispatch"], must=False)
+    end(d)
     for _ in range(10):
         chat = agents().get(os.path.realpath(d["path"]), {"state": "gone"})
         if chat["state"] == "gone":
@@ -190,8 +196,6 @@ def note(d, status, comment):
 
 def close(d):
     """End the chat, then remove the folder. Never forced: Orca refuses when something in it is not saved."""
-    if d.get("dispatch"):
-        if not orca("orchestration", "worker-release", "--dispatch", d["dispatch"], must=False):
-            orca("orchestration", "worker-stop", "--dispatch", d["dispatch"], must=False)
+    end(d)
     if os.path.isdir(d["path"]):
         orca("worktree", "rm", "--worktree", "path:" + d["path"])
