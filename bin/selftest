@@ -262,11 +262,11 @@ ok "the way back needs his yes" 4 "YES" "$C" release back
 ok "  it is said, not guessed" 0 "host rollback" "$C" release back --yes "back"
 ok "closed with what was seen" 0 - "$C" release done "opened the page, price is 2"
 ok "nothing left to release" 2 "nothing to release" "$C" release plan
-pr q1 q1.txt; pr q2 q2.txt; pr q3 q3.txt; touch "$GH_BARE/queue"
+pr q1 q1.txt; pr q2 q2.txt; pr q3 q3.txt; pr q4 q4.txt; touch "$GH_BARE/queue"
 ok "a merge queue: not merged yet" 75 "queue" "$C" merge q1; rm "$GH_BARE/queue"; ok "  then it is" 0 "q1 is on main" "$C" merge q1
 "$C" merge q3 >/dev/null 2>&1; gh pr checks q2 SUCCESS; "$C" merge q2 >/dev/null 2>&1; gh pr checks q2 SUCCESS; "$C" merge q2 >/dev/null; gh pr checks q3 SUCCESS; "$C" merge q3 >/dev/null 2>&1; gh pr checks q3 SUCCESS
 gh pr merge q3 --squash --match-head-commit "$(git -C "$GH_BARE" rev-parse q3)"
-pr q4 q4.txt; git -C "$GH_BARE" worktree add -q --detach "$T/evil" q4; git -C "$T/evil" merge -q --no-commit --no-ff main; echo evil > "$T/evil/pay.txt"; git -C "$T/evil" add . ; git -C "$T/evil" commit -qm "Update branch"; git -C "$GH_BARE" update-ref refs/heads/q4 "$(git -C "$T/evil" rev-parse HEAD)"
+git -C "$GH_BARE" worktree add -q --detach "$T/evil" q4; git -C "$T/evil" merge -q --no-commit --no-ff main; echo evil > "$T/evil/pay.txt"; git -C "$T/evil" add . ; git -C "$T/evil" commit -qm "Update branch"; git -C "$GH_BARE" update-ref refs/heads/q4 "$(git -C "$T/evil" rev-parse HEAD)"
 ok "something slipped into the merge of the line: seen" 2 'must run `ctl ready` again' "$C" merge q4
 ok "the line moved twice, and the run was cut after GitHub had merged: seen" 0 "q3 is on main" "$C" merge q3
 fi
