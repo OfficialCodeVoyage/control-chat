@@ -127,6 +127,13 @@ def came_in(sha, since, tip):
     return next((x for x in way if c.git_ok("merge-base", "--is-ancestor", sha, x)), tip)
 
 
+def own_hand(x):
+    """What a commit itself changed. A merge: only where it is not what git makes of its two sides."""
+    sides = c.git("rev-list", "--parents", "-n", "1", x).split()[1:]
+    start = sides[0] if len(sides) == 1 else c.run(["git", "merge-tree", "--write-tree", "--no-messages"] + sides[:2])[1].split("\n")[0]
+    return c.changed(start, x)
+
+
 def shows(x, sha, line, base):
     """Does the READY commit show all that `x`, merged by hand, brought onto the line? Not when the branch undid or rewrote it since: the line has it still."""
     if c.git_ok("merge-base", "--is-ancestor", line, sha):
@@ -143,8 +150,8 @@ def shows(x, sha, line, base):
 
 
 def unasked(tip):
-    """[(worker, its commits)]: the open workers of whom something is in `tip` that never passed the gate: somebody merged it by hand, all or a part, finished or not. Not seen: a
-    branch that git only moved forward to (no merge commit) while its worker still works; that looks like a worker who took in the line."""
+    """[(worker, its commits)]: the open workers of whom something is in `tip` that never passed the gate: somebody merged it by hand, all or a part, finished or not. What
+    is a worker's own and what it only took in from the line, git's own diary of its branch tells."""
     pulls = json.loads(gh("pr", "list", "--base", c.conf("LINE"), "--state", "merged", "--limit", "100", "--json", "number,headRefName,headRefOid,mergedAt")) if c.pr_style() else []
     found = []
     for w in c.workers(("working", "asking", "ready")):
@@ -154,7 +161,9 @@ def unasked(tip):
             continue
         way = w["base"] + ".." + tip
         inside, moves = set(c.git("rev-list", way).split()), set(c.git("rev-list", "--first-parent", way).split())
-        there = [x for x in c.git("rev-list", "--first-parent", w["base"] + ".." + mine).split() if x in inside and (x not in moves or x == got.get("sha"))]
+        diary = [x.split(" ", 1) for x in c.git("log", "-g", "--format=%H %gs", "refs/heads/" + w["branch"], ok=False).splitlines()]
+        made = {x for x, how in diary if not re.match(r"(branch|reset|fetch)\b", how) and not how.endswith("Fast-forward")} | {got.get("sha")}
+        there = [x for x in inside if x in made] + [x for x in c.git("rev-list", "--first-parent", w["base"] + ".." + mine).split() if x in inside - moves - made]
         there = [x for x in there if not [y for y in passed if c.git_ok("merge-base", "--is-ancestor", x, y)]]
         for p in pulls:
             if p["headRefName"] == w["branch"] and calendar.timegm(time.strptime(p["mergedAt"], "%Y-%m-%dT%H:%M:%SZ")) >= time.mktime(time.strptime(w["started"], "%Y-%m-%d %H:%M:%S")):
@@ -228,7 +237,12 @@ def gate(d, r, outside, protected, fixes):
                      "  ctl send %s \"%s has work of yours that your branch does not show: fetch, merge %s into your branch, check, ready again\"" % (worker, c.conf("LINE"), worker, c.conf("LINE"), c.line_ref()), 2)
     if there and sha not in (d.get("passed") or []) or came:  # all of it since its launch; that may list too much (what it took in from the line), never too little
         base = d["base"]
-    rows = [(how, f) for f, how in sorted({f: how for start in (base, line) for how, f in c.changed("%s...%s" % (start, sha))}.items())]  # also what it puts back to how it was
+    seen = {f: how for start in (base, line) for how, f in c.changed("%s...%s" % (start, sha))}  # from the line too: what it puts back to how it was
+    if came:  # and commit by commit: what was put back AND merged by hand shows in no comparison of two states
+        moves = c.git("rev-list", "--first-parent", "%s..%s" % (d["base"], line)).split()
+        for x in {x for x in c.git("rev-list", "--first-parent", "%s..%s" % (d["base"], sha)).split() if x not in moves} | set(came):
+            seen.update({f: how for how, f in own_hand(x) if f not in seen})
+    rows = [(how, f) for f, how in sorted(seen.items())]
     files = [f for _, f in rows]
     c.say("%s changes %d files:\n%s" % (worker, len(files), "\n".join("  %s  %s" % row for row in rows[:80])))
     if len(rows) > 80:
