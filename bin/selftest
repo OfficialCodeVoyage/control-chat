@@ -261,12 +261,14 @@ ok "a reviewer is asked again" 0 "sent as" "$C" send r1 "look again at the sum";
 reviewer r0 word "MERGE: high 0, medium 0, low 1" >/dev/null; sleep 1.1
 reviewer r2 word "FIX: high 1, medium 0, low 0" >/dev/null
 ok "the newest verdict on a commit counts" 2 "said FIX" "$C" merge word --fixes-seen "nothing changed"
+"$C" send r2 "sure?" >/dev/null; "$C" close r2 --drop "took too long" >/dev/null; ok "  a FIX stands, also when its reviewer was asked again and closed" 2 "said FIX" "$C" merge word --fixes-seen "nothing changed"
 "$C" send word "fix it" >/dev/null; made word page.txt two
 ok "small fixes after FIX: control reads them" 2 "changed since then: page.txt" "$C" merge word
 ok "  one round is enough" 0 "word is on next" "$C" merge word --fixes-seen "the one line"
 begin payer "bank/"; made payer bank/y one; reviewer r3 payer "FIX: high 1, medium 0, low 0" >/dev/null; "$C" send payer "fix it" >/dev/null; made payer bank/y two
 ok "  risky files: a fresh reviewer again" 2 "fresh reviewer" "$C" merge payer --fixes-seen "the one line"
 
+begin odd more3.md; made odd more3.md one; sed -i.bak 's/^minutes: 10/minutes: 10\nreview: Fresh (money)/' .control/live/workers/odd/BRIEF.md; ok "an unclear word for review means: review it" 2 "fresh reviewer" "$C" merge odd
 conf RISKY "bank/ pay/"; ok "a comma forgotten in RISKY: nothing merges on it" 2 "a comma is missing" "$C" merge payer; conf RISKY "pay/, bank/, Vault/"
 begin upper "vault/"; made upper vault/z one; ok "vault/ is Vault/ on a Mac" 2 "fresh reviewer" "$C" merge upper
 

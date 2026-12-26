@@ -89,7 +89,8 @@ def gate(d, outside, protected, fixes):
     if strange and not outside:
         raise c.Stop("outside the files its brief names: %s. Fine? then add --outside-ok \"<why>\". Not fine? ctl send %s" % (", ".join(strange[:8]), worker), 2)
     risky = [f for f in files if c.matches(f, c.globs("RISKY"))]
-    if risky or "fresh" in (d.get("review"), c.brief(worker).get("review")):  # as launched, or as control wrote since: the stricter one
+    wanted = [(x or "self").lower() for x in (d.get("review"), c.brief(worker).get("review"))]  # as launched, and as control wrote since
+    if risky or wanted != ["self", "self"]:
         reviewed(worker, sha, line, files, risky, fixes)
     return sha, line, files
 

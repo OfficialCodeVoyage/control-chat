@@ -251,7 +251,8 @@ def send(worker, text, answers=False):
         if now.get("question") != d.get("question"):
             got.pop("question", None)
         waits = [q for q in now["asks"] if q["stopped"] and not q.get("answered") and q["text"] not in [x["text"] for x in d["asks"]]]
-        return dict(got, state="asking" if waits else "working", **({"ready": None} if now.get("kind") == "review" else {}))  # asked again: its old verdict is void
+        void = now.get("kind") == "review" and (now.get("ready") or {}).get("line", "").startswith("MERGE")  # asked again: its MERGE is void, a FIX stands
+        return dict(got, state="asking" if waits else "working", **({"ready": None} if void else {}))
     was = (d.get("ready") or {}).get("at")
     new = c.change(worker, edit=after, now=None, noted=c.stamp())
     c.log("%s to %s: %s" % ("answer" if answers else "note", worker, text[:140]))
