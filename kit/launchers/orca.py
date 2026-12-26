@@ -1,6 +1,6 @@
 """The only file that knows Orca. Another app = another file here with the same functions, named in control.conf (LAUNCHER=).
 
-  me() ready(register) create(worker, branch, base) start(d, title, prompt_file, model, effort) send(d, subject, body)
+  me() ready(register) create(worker, branch, base) start(d, title, prompt_file, model, effort) stop(d) send(d, subject, body)
   ring(d, kind, subject, body, report) agents() screen(d, lines) note(d, status, comment) close(d) take_over()
   BELL: True when the app itself wakes control on "ready" and on a blocking question.
 
@@ -100,6 +100,19 @@ def start(d, title, prompt_file, model, effort):
             orca("terminal", "close", "--terminal", t["handle"], must=False)
     return {"dispatch": r["dispatchId"], "task": r["taskId"], "terminal": r.get("terminal"), "question": None,
             "got": "%s %s" % (r.get("model"), r.get("effort"))}
+
+
+def stop(d):
+    """End the worker's old chat before a second one opens in its folder. Not proven gone: a refusal, never a guess."""
+    if d.get("dispatch"):
+        orca("orchestration", "worker-stop", "--dispatch", d["dispatch"], must=False)
+    for _ in range(10):
+        chat = agents().get(os.path.realpath(d["path"]), {"state": "gone"})
+        if chat["state"] == "gone":
+            return
+        time.sleep(1)
+    raise c.Stop("the old chat of %s is still there (%s), and two chats in one folder overwrite each other. Look: ctl screen %s. Alive? ctl send %s. "
+                 "Dead for sure? The owner closes its row in Orca, then restart again" % (d["worker"], chat["state"], d["worker"], d["worker"]))
 
 
 def send(d, subject, body):

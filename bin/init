@@ -87,8 +87,11 @@ def look(root):
         rules = json.loads(run("gh", "api", "repos/%s/rules/branches/%s" % (slug, main), timeout=20) or "[]")
         checks = [k["context"] for r in rules if isinstance(r, dict) and r.get("type") == "required_status_checks"
                   for k in r["parameters"].get("required_status_checks", [])]
-        jobs = [j for t in flows.values() for j in re.findall(r"^  ([\w-]*(?:success|required|gate)[\w-]*):", t, re.M)]
-        s["CI_CHECK"] = checks[0] if checks else jobs[0] if jobs else ""
+        jobs = [j for t in flows.values() for j in re.findall(r"^  ([\w-]*(?:success|required|gate)[\w-]*):[^\n]*\n((?:    .*\n|\s*\n)*)", t + "\n", re.M)]
+        sure = [(re.search(r"^    name:\s*[\"']?(.+?)[\"']?\s*$", body, re.M) or [0, j])[1] for j, body in jobs if re.search(r"^    if:.*(always|cancelled)\(\)", body, re.M)]
+        s["CI_CHECK"] = checks[0] if checks else sure[0] if sure else ""
+        if jobs and not checks and not sure:
+            unsure.append("the job `%s` gathers the other checks but is skipped when one of them fails, so every check counts instead (CI_CHECK empty). Give it `if: always()` to use it" % jobs[0][0])
         s["MERGE_METHOD"] = "squash" if info.get("allow_squash_merge", True) else "merge"
         s["NEEDS_YES"] = "release"
         facts.append("ships by pull request to `%s` on GitHub (%s), checks: %s" % (main, "private" if info.get("private", True) else "PUBLIC", ", ".join(ci)))
@@ -110,6 +113,7 @@ def look(root):
     checks, build, setup = [], "", []
     pkg = json.loads(read(os.path.join(root, "package.json")) or "{}")
     if pkg:
+        lock = has("pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", "package-lock.json")
         tool, install = {"pnpm-lock.yaml": ("pnpm", "pnpm install --frozen-lockfile"), "yarn.lock": ("yarn", "yarn install --immutable"),
                          "bun.lockb": ("bun", "bun install"), "bun.lock": ("bun", "bun install")}.get(
                              has("pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock"), ("npm", "npm ci --no-audit --no-fund" if has("package-lock.json") else "npm install"))
@@ -121,7 +125,10 @@ def look(root):
         elif tests:
             facts.append("tests: `%s run %s` (GitHub runs them; a worker runs only the related ones)" % (tool, tests))
         build = "%s run build" % tool if "build" in scripts else ""
-        setup.append('[ -d node_modules ] || cp -cR "$MAIN/node_modules" node_modules 2>/dev/null || %s' % install)
+        # the main folder's packages are copied (quick) only when its lock file is the same one; what was set up for which lock file is noted, so a new one installs again
+        setup.append(('cmp -s {0} node_modules/.set-up-for || {{ rm -rf node_modules; {{ cmp -s {0} "$MAIN/{0}" && cp -cR "$MAIN/node_modules" node_modules 2>/dev/null; }} || {1}; }} '
+                      '&& mkdir -p node_modules && cp {0} node_modules/.set-up-for').format(lock, install) if lock else
+                     '[ -d node_modules ] || cp -cR "$MAIN/node_modules" node_modules 2>/dev/null || %s' % install)
         deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
         facts.append("JavaScript, %s: %s" % (tool, ", ".join("%s %s" % (d, deps[d]) for d in ("next", "react", "vue", "svelte", "expo", "electron", "express", "typescript") if d in deps) or "plain"))
     makefile = read(os.path.join(root, "Makefile"))
@@ -204,6 +211,10 @@ def main(argv):
     top = run("git", "worktree", "list", "--porcelain", cwd=os.path.expanduser(where[0])).split("\n")[0][9:]
     if not top:
         print("%s is no git repository. New project? `git init -b main` and one first commit, then run this again." % where[0])
+        return 2
+    version = re.search(r"(\d+)\.(\d+)", run("git", "--version"))
+    if not version or (int(version.group(1)), int(version.group(2))) < (2, 40):
+        print("this git is too old for the kit's way back: 2.40 or newer is needed (`brew install git`).")
         return 2
     if not run("git", "rev-parse", "HEAD", cwd=top):
         print("%s has no commit yet: make a first one, then run this again." % top)

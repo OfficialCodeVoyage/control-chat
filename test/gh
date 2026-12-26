@@ -40,13 +40,15 @@ else:
     p = found[-1]
     head = p.get("was") or git("rev-parse", p["head"])
     if a[1] == "view":
-        print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[{"name": "ci", "conclusion": p["checks"] if p["checks"] != "PENDING" else ""}])))
+        print(json.dumps(dict(p, headRefOid=head, statusCheckRollup=[] if p["checks"] == "NONE" else [{"name": "ci", "conclusion": p["checks"] if p["checks"] != "PENDING" else ""}])))
     elif a[1] == "update-branch":
         git("update-ref", "refs/heads/" + p["head"], merged(head, p["baseRefName"], [head, git("rev-parse", p["baseRefName"])], "Update branch"))
         p["checks"] = "PENDING"
     elif a[1] == "merge":
         if flag("--match-head-commit") != head:
             sys.exit("head moved")
+        if os.path.exists(BARE + "/queue"):  # a merge queue: accepted, not merged yet
+            sys.exit(0)
         base = git("rev-parse", p["baseRefName"])
         new = merged(base, head, [base] if "--squash" in a else [base, head], "PR %d" % p["number"])
         git("update-ref", "refs/heads/" + p["baseRefName"], new)

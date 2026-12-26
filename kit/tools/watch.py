@@ -38,8 +38,8 @@ def owed(open_ones):
                         "%s READY %s: %s\n    -> %s" % (worker, r["sha"][:9], r["line"], todo)))
         elif s == "merged":
             out.append((4, "%s merged" % worker, c.minutes_since(d["since"]), "%s is merged\n    -> ctl close %s" % (worker, worker)))
-        elif s == "failed" or s == "starting" and c.minutes_since(d["since"]) > 5:
-            out.append((1, "%s start" % worker, 9, "%s did not start\n    -> ctl restart %s, or close it" % (worker, worker)))
+        elif s == "failed" or s == "starting" and c.minutes_since(d["since"]) >= 1 and not c.running("launch of " + worker):
+            out.append((1, "%s start" % worker, 9, "%s did not start\n    -> ctl %s %s, or close it" % (worker, "restart" if d.get("path") else "launch", worker)))
         elif s == "working":
             quiet = min(chat["minutes"], c.minutes_since(d.get("noted") or d["since"]))
             if chat["state"] == "gone" and c.minutes_since(d["since"]) >= 1:
@@ -65,12 +65,15 @@ def owed(open_ones):
     if rel.get("state") == "open":
         out.append((1, "release %s" % rel["n"], c.minutes_since(rel.get("at")), "release %s went live at %s and is not closed: nothing else merges\n    -> look at the live "
                     "product, then ctl release done \"<what you checked>\"" % (rel["n"], rel.get("at"))))
+    elif rel.get("state") in ("going", "backing") and not c.running("merge"):
+        import ship
+        out.append((0, "cut %s %s" % (rel["n"], rel.get("at")), 9, "release %s was cut in the middle, or its command failed: nobody knows yet what his users see\n    -> %s" % (rel["n"], ship.again(rel))))
     return [x[1:] for x in sorted(out, key=lambda x: x[0])]
 
 
 def show(items):
     """Say it, and remember it as seen, but only when control itself looks: anyone else's look must not silence its wake-up."""
-    if json.loads(c.read(os.path.join(c.LIVE, "CONTROL.json")) or "{}").get("chat") == c.launcher().me():
+    if control() == c.launcher().me():
         c.write(os.path.join(c.LIVE, ".shown"), "\n".join(k for k, _, _ in items) + "\n")
     c.say("\n".join("- " + t for _, _, t in items) if items else "Nothing waits for control.")
 
@@ -87,14 +90,22 @@ def patience(key, text):
                                                           bell if " ready " in key or "I STOPPED" in text else 0)
 
 
+def control():
+    return json.loads(c.read(os.path.join(c.LIVE, "CONTROL.json")) or "{}").get("chat")
+
+
 def wake(minutes="60"):
     """One background job. It ends, and so wakes control, when something new waits that `ctl next` has not shown yet, or when time is up."""
-    end = time.time() + 60 * int(minutes)
-    with c.lock("wake", wait=False):
+    end, tick, mine = time.time() + 60 * int(minutes), float(os.environ.get("CONTROL_TICK", 20)), control()
+    with c.lock("wake", wait=10):  # an old control chat's watch needs a moment to see that it is over
         while True:
             try:
                 items = owed(picture())
                 shown = c.read(os.path.join(c.LIVE, ".shown")).splitlines()
+                still = [k for k in shown if k in [i[0] for i in items]]
+                if still != shown:  # what is over is forgotten, so the same worker stopping a second time is news again
+                    c.write(os.path.join(c.LIVE, ".shown"), "\n".join(still) + "\n")
+                    shown = still
                 fresh = [i for i in items if i[0] not in shown and i[1] >= patience(i[0], i[2])]
                 if fresh or time.time() > end:
                     c.say("time is up; the whole list:" if not fresh else "new:")
@@ -105,7 +116,12 @@ def wake(minutes="60"):
                 if time.time() > end:
                     raise
                 c.say("could not look (%s); trying again" % e)
-            time.sleep(20)
+            look = time.time() + tick
+            while time.time() < look:
+                time.sleep(min(2, tick))
+                if control() != mine:
+                    c.say("another chat is control now: this watch is over")
+                    return 0
 
 
 def eta(d):
@@ -132,7 +148,7 @@ def status():
     line, live = c.sha(c.line_ref()), c.sha(("origin/" if c.pr_style() else "") + c.conf("LIVE")) if c.conf("LIVE") else ""
     if line and live:
         n = c.git("rev-list", "--count", "--first-parent", "%s..%s" % (live, line), ok=False)
-        if not [f for f in c.git("diff", "--name-only", live, line).splitlines() if not c.matches(f, c.globs("PROTECTED"))]:
+        if not [f for _, f in c.changed(live, line) if not c.matches(f, c.globs("PROTECTED"))]:
             n = "0"  # only control's own papers, or work that was taken back
         c.say("On %s and not live yet: %s change%s." % (c.conf("LINE"), n, "" if n == "1" else "s"))
     show(owed(open_ones))

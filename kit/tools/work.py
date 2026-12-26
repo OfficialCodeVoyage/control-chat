@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import shutil
 import zlib
 
@@ -18,8 +19,8 @@ PROMPT = """You are the worker `{worker}` of the project {project}. Read these t
 Your folder is {path}, your branch is {branch}, your port for a local server is {port}. Nobody answers in this chat: decide, do, write it down.
 Your tool is {kit}/ctl. When the work is done, run its `ready`: that also sends the one "worker_done" for you, so send none yourself."""
 AGAIN = """
-An earlier chat did part of this and is gone. Before you do anything: `git status`, `git log --oneline -15`, the notes in {dir}/sent/, and what is
-already in {dir}/. Lose nothing, repeat nothing, go on where it stopped."""
+An earlier chat did part of this and is gone. Before you do anything: `git status`, `git log --oneline -15`, its own notes in {dir}/NOTES.md (what
+it found, what it tried in vain), the messages in {dir}/sent/. Lose nothing, repeat nothing, go on where it stopped."""
 
 
 # ---------------------------------------------------------------- briefs
@@ -77,7 +78,11 @@ def brief_check(worker):
     if b.get("kind") == "code":
         if not b["files"]:
             bad.append("files: name the files or folders this worker may change")
+        if b.get("review", "self") not in ("self", "fresh", ""):
+            bad.append("review: write self or fresh, nothing else")
         tracked = c.git("ls-files").splitlines()
+        if c.no_comma(b["files"], tracked):
+            bad.append("files: a comma between the names: " + "; ".join(c.no_comma(b["files"], tracked)))
         for d in c.workers(("starting", "working", "asking", "ready")):
             if d["worker"] != worker and d.get("kind") == "code":
                 both = overlap(b["files"], d.get("files", []), tracked)
@@ -100,41 +105,68 @@ def brief_check(worker):
 # ---------------------------------------------------------------- open a worker
 def shell(command, cwd, logfile, timeout=1800):
     """A settings command (WORKER_SETUP). MAIN = the project's main folder. Its output goes to a file."""
-    env = "export MAIN=%s; " % json.dumps(c.ROOT)
+    env = "export MAIN=%s; " % shlex.quote(c.ROOT)
     rc, out, err = c.run(["/bin/bash", "-c", env + command], cwd, timeout)
     c.write(logfile, "$ %s\n%s%s\nexit %d\n" % (command, out, err, rc))
     return rc
 
 
 def launch(worker):
-    b = brief_check(worker)
-    old = c.load(worker, must=False)
-    if old and old.get("state") not in ("closed", "failed"):
-        raise c.Stop("`%s` is open already (%s): `ctl send %s` or `ctl restart %s`" % (worker, old["state"], worker, worker), 2)
-    busy = [x for x in c.workers(("starting", "working", "asking", "ready")) if x["state"] != "ready" or x["kind"] == "code"]  # unmerged work counts
-    busy = [x for x in busy if x["state"] != "ready" or x["worker"] != b.get("reviews")]  # but it is at rest while its own reviewer reads it
-    if len(busy) >= int(c.conf("MAX_WORKERS")):
-        raise c.Stop("%d workers are open (MAX_WORKERS=%s): %s. Close or finish one first."
-                     % (len(busy), c.conf("MAX_WORKERS"), ", ".join(x["worker"] for x in busy)), 75)
-    line = c.fresh_line()
-    base = c.load(b["reviews"])["ready"]["sha"] if b["kind"] == "review" else line
-    word, effort = b["model"].split()
-    here = c.worker_dir(worker)
-    L = c.launcher()
-    c.change(worker, kind=b["kind"], files=b["files"], reviews=b.get("reviews"), base=base, minutes=int(b["minutes"]), state="starting",
-             started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None)
-    try:
-        path, branch = L.create(worker, b.get("branch") or worker, base)
-        c.change(worker, path=path, branch=branch)
-        if c.conf("WORKER_SETUP") and shell(c.conf("WORKER_SETUP"), path, os.path.join(here, "setup.log")):
-            c.say("WARNING: WORKER_SETUP failed in the new folder, see %s/setup.log" % here)
-        guard(path)
-        open_chat(worker, L, PROMPT)
-    except c.Stop:
-        c.change(worker, state="failed")
-        raise
-    c.log("opened %s (%s, %s) on %s from %s%s" % (worker, b["kind"], b["model"], branch, base[:9],
-                                                 ", may share files on his words: " + b["overlap"] if b.get("overlap") else ""))
+    with c.lock("launch of " + worker, wait=False):
+        b = brief_check(worker)
+        old = c.load(worker, must=False)
+        if old and old.get("state") not in ("closed", "failed") and (old.get("path") or old.get("state") != "starting"):
+            raise c.Stop("`%s` is open already (%s): `ctl send %s` or `ctl restart %s`" % (worker, old["state"], worker, worker), 2)
+        busy = [x for x in c.workers(("starting", "working", "asking", "ready")) if x["worker"] != worker and (x["state"] != "ready" or x["kind"] == "code")]  # unmerged work counts
+        busy = [x for x in busy if x["state"] != "ready" or x["worker"] != b.get("reviews")]  # but it is at rest while its own reviewer reads it
+        if len(busy) >= int(c.conf("MAX_WORKERS")):
+            raise c.Stop("%d workers are open (MAX_WORKERS=%s): %s. Close or finish one first."
+                         % (len(busy), c.conf("MAX_WORKERS"), ", ".join(x["worker"] for x in busy)), 75)
+        try:
+            with c.lock("merge", wait=False):
+                line = c.fresh_line(papers=True)
+        except c.Stop as e:
+            if e.code != 75:
+                raise
+            line = c.fresh_line()
+        base = c.load(b["reviews"])["ready"]["sha"] if b["kind"] == "review" else line
+        word, effort = b["model"].split()
+        L = c.launcher()
+        c.change(worker, kind=b["kind"], files=b["files"], reviews=b.get("reviews"), base=base, minutes=int(b["minutes"]), state="starting", path=None,
+                 started=c.stamp(), model="%s %s" % (word, effort), asks=[], now=None, ready=None, checked=None, set_up=None)
+        try:
+            branch = b.get("branch") or worker
+            path = folder_of(branch) if old else ""  # an earlier launch of this worker was cut right after its folder was made
+            if path:
+                base = old.get("base") or base
+            else:
+                path, branch = L.create(worker, branch, base)
+            c.change(worker, path=path, branch=branch, base=base)
+            open_chat(worker, L, PROMPT)
+        except c.Stop:
+            c.change(worker, state="failed")
+            raise
+        c.log("opened %s (%s, %s) on %s from %s%s" % (worker, b["kind"], b["model"], branch, base[:9],
+                                                     ", may share files on his words: " + b["overlap"] if b.get("overlap") else ""))
+
+
+def folder_of(branch):
+    """The worktree that stands on this branch, "" when there is none."""
+    for block in c.git("worktree", "list", "--porcelain").split("\n\n"):
+        if "branch refs/heads/" + branch in block.splitlines():
+            return block.splitlines()[0][9:]
+    return ""
+
+
+def set_up(worker, d):
+    """What every worker's folder has before a chat opens in it: the block list, and WORKER_SETUP once. A launch that was cut is finished here."""
+    guard(d["path"])
+    if c.conf("WORKER_SETUP") and not d.get("set_up"):
+        path = os.path.join(c.worker_dir(worker), "setup.log")
+        if shell(c.conf("WORKER_SETUP"), d["path"], path):
+            c.say("WARNING: WORKER_SETUP failed in the new folder, see " + path)
+        else:
+            c.change(worker, set_up=c.stamp())
 
 
 def guard(path):
@@ -146,14 +178,26 @@ def guard(path):
     for rule in c.read(os.path.join(c.KIT, "worker-deny.txt")).splitlines():
         only, _, rule = rule.strip().partition(" ")
         if only in ("all", c.conf("SHIP")) and ("{live}" not in rule or c.conf("LIVE")):
-            deny.append("Bash(%s)" % rule.replace("{line}", c.conf("LINE")).replace("{live}", c.conf("LIVE")))
+            rule = rule.replace("{line}", c.conf("LINE")).replace("{live}", c.conf("LIVE"))
+            deny += [x for x in ("Bash(%s)" % form for form in forms(rule)) if x not in deny]
     c.write(target, json.dumps(s, indent=1) + "\n")
     if not c.git_ok("check-ignore", "-q", ".claude/settings.local.json", cwd=path):
         ex = c.git("rev-parse", "--path-format=absolute", "--git-path", "info/exclude", cwd=path)
         c.write(ex, c.read(ex) + "/.claude/settings.local.json\n")
 
 
+def forms(rule):
+    """One command in the ways an honest agent writes it: `git -C <folder> push`, `gh -R <repo> pr merge`, through a wrapper, with ctl's path in quotes."""
+    tool, _, rest = rule.partition(" ")
+    if tool in ("git", "gh"):
+        return [rule, "%s -* %s" % (tool, rest), "rtk " + rule]
+    if tool == "vercel":
+        return [rule] + [w + " " + rule for w in ("npx", "bunx", "pnpm dlx", "pnpm exec")]
+    return ["*ctl %s" % rest, "*ctl\" %s" % rest, "*ctl' %s" % rest] if tool == "ctl" else [rule]
+
+
 def open_chat(worker, L, text):
+    set_up(worker, c.load(worker))
     d = c.load(worker)
     here = c.worker_dir(worker)
     word, effort = d["model"].split()
@@ -170,12 +214,17 @@ def open_chat(worker, L, text):
 
 
 def restart(worker):
-    """A fresh chat in the same folder: after a dead chat, a full one, or a Mac restart. Commits and files stay."""
-    d = c.load(worker)
-    if not d.get("path") or not os.path.isdir(d["path"]):
-        raise c.Stop("the folder of %s is gone; its branch is %s: launch it again with a brief" % (worker, d.get("branch")))
-    open_chat(worker, c.launcher(), PROMPT + AGAIN)
-    c.log("restarted %s in its folder" % worker)
+    """A fresh chat in the same folder: after a dead chat, a full one, a launch that was cut, or a Mac restart. Commits and files stay."""
+    with c.lock("launch of " + worker, wait=False):
+        d = c.load(worker)
+        if not d.get("path"):
+            raise c.Stop("%s never got a folder: ctl launch %s" % (worker, worker), 2)
+        if not os.path.isdir(d["path"]):
+            raise c.Stop("the folder of %s is gone; its branch is %s. Close it (ctl close %s --drop \"folder gone\"), then a new brief from that branch" % (worker, d.get("branch"), worker))
+        L = c.launcher()
+        L.stop(d)  # two chats in one folder overwrite each other: the old one is proven gone first
+        open_chat(worker, L, PROMPT + AGAIN)
+        c.log("restarted %s in its folder" % worker)
 
 
 # ---------------------------------------------------------------- talk to a worker
@@ -187,18 +236,29 @@ def send(worker, text, answers=False):
     here = os.path.join(c.worker_dir(worker), "sent")
     n = len(glob.glob(os.path.join(here, "*.md")))
     path = os.path.join(here, "%02d-note.md" % n)
-    if answers:
-        for q in d["asks"]:
-            if not q.get("answered"):
-                text = "%s\n\n(your question was: %s)" % (text, q["text"])
-                q["answered"] = c.stamp()
-    c.write(path, text.strip() + "\n")
+    told = [q["text"] for q in d["asks"] if answers and not q.get("answered")]
+    c.write(path, "\n\n".join([text.strip()] + ["(your question was: %s)" % q for q in told]) + "\n")
     body = "Note %02d from control: read %s in full and do what it says, then run `%s/ctl ready` again when your work is done." % (n, path, c.KIT)
     c.write(path[:-3] + ".pointer", body + "\n")
     got = c.launcher().send(d, "%s: note %02d" % (worker, n), body)
-    c.change(worker, asks=d["asks"], state="working", now=None, noted=c.stamp(), **got)
+
+    def after(now):
+        """On the record as it is now: the worker may have asked something, or handed in, while the message was on its way."""
+        for q in now["asks"]:
+            if q["text"] in told and not q.get("answered"):
+                q["answered"] = c.stamp()
+        if now.get("question") != d.get("question"):
+            got.pop("question", None)
+        waits = [q for q in now["asks"] if q["stopped"] and not q.get("answered") and q["text"] not in [x["text"] for x in d["asks"]]]
+        return dict(got, state="asking" if waits else "working")
+    was = (d.get("ready") or {}).get("at")
+    new = c.change(worker, edit=after, now=None, noted=c.stamp())
     c.log("%s to %s: %s" % ("answer" if answers else "note", worker, text[:140]))
     c.say("sent as %s. In a minute: ctl sent %s" % (path, worker))
+    if new["state"] == "asking":
+        c.say("It still waits for an answer: ctl next")
+    if (new.get("ready") or {}).get("at") != was:
+        c.say("It handed in while your note was on its way (%s): it reads the note now and hands in again" % new["ready"]["line"])
 
 
 def sent(worker):
@@ -226,7 +286,7 @@ def sent(worker):
         text = " ".join(c.read(pointer if os.path.exists(pointer) else f).split())
         arrived = text in heard
         read_it = (f if os.path.exists(pointer) else os.path.join(c.worker_dir(worker), "BRIEF.md")) in opened
-        close = not arrived and (text[:40] in heard or text[-40:] in heard)
+        close = not arrived and text[:40] in heard  # only the start: every note ends in the same words
         bad += close
         c.say("%-14s %s" % (os.path.basename(f), "CHANGED ON THE WAY: stop, tell the owner" if close else
               "OK: word for word, and the worker opened it" if arrived and read_it else
@@ -253,9 +313,8 @@ def ask(text, recommend="", stopped=False):
     if not recommend:
         raise c.Stop('say what you recommend: ctl ask "<question>" --recommend "<your pick and why>" [--stopped]', 2)
     full = "%s | I recommend: %s | %s" % (text, recommend, "I STOPPED until you answer" if stopped else "I go on with that until you say otherwise")
-    c.inbox(d["worker"], "ASK", full)
-    d["asks"].append({"text": full, "at": c.stamp(), "stopped": stopped})
-    c.change(d["worker"], asks=d["asks"], **({"state": "asking"} if stopped else {}))
+    q = {"text": full, "at": c.stamp(), "stopped": stopped}
+    c.change(d["worker"], edit=lambda now: now["asks"].append(q), **({"state": "asking"} if stopped else {}))
     if stopped:
         c.change(d["worker"], **c.launcher().ring(d, "ask", d["worker"], full))
         c.say("Asked. End your turn now: the answer wakes you.")
@@ -263,8 +322,9 @@ def ask(text, recommend="", stopped=False):
         c.say("Asked. Go on with what you recommend.")
 
 
-def check_folder(path, label, logfile):
-    """CHECK from control.conf in a clean folder, one heavy job at a time. Returns the record that `ready` and `merge` trust."""
+def check_folder(path, label, logfile, proof=""):
+    """CHECK from control.conf in a clean folder, one heavy job at a time, then the brief's own proof command. Returns the record that `ready`
+    and `merge` trust."""
     if not c.conf("CHECK"):
         raise c.Stop("control.conf has no CHECK: without one nothing is proven. Control sets it.", 2)
     dirty = c.git("status", "--porcelain", cwd=path)
@@ -275,12 +335,17 @@ def check_folder(path, label, logfile):
     secs = int((c.now() - t0).total_seconds())
     tail = "\n".join(c.read(logfile).splitlines()[-25:])
     c.say("%s\nCHECK %s on %s in %d s (whole output: %s)" % (tail, "PASSED" if rc == 0 else "FAILED, exit %d" % rc, tip[:9], secs, logfile))
-    return {"sha": tip, "rc": rc, "at": c.stamp(), "seconds": secs}
+    proof = proof.strip("`")
+    if proof and not rc:
+        log2 = logfile[:-4] + "-proof.log"
+        rc = heavy(label + " proof", ["/bin/bash", "-c", proof], cwd=path, logfile=log2, timeout=int(c.conf("CHECK_TIMEOUT_MINUTES")) * 60)
+        c.say("%s\nPROOF %s: %s (whole output: %s)" % ("\n".join(c.read(log2).splitlines()[-10:]), "PASSED" if rc == 0 else "FAILED, exit %d" % rc, proof, log2))
+    return {"sha": tip, "rc": rc, "at": c.stamp(), "seconds": secs, "proof": proof}
 
 
 def check():
     d = c.my_worker()
-    r = check_folder(d["path"], d["worker"], os.path.join(c.worker_dir(d["worker"]), "check.log"))
+    r = check_folder(d["path"], d["worker"], os.path.join(c.worker_dir(d["worker"]), "check.log"), c.brief(d["worker"]).get("proof", ""))
     c.change(d["worker"], checked=r)
     return 1 if r["rc"] else 0
 
@@ -294,6 +359,9 @@ def ready(line, nothing=False):
     lines = len(c.read(report).splitlines())
     ahead = c.git("rev-list", "--count", "%s..HEAD" % d["base"], cwd=d["path"])
     bad, extra = [], {}
+    stands = c.git("branch", "--show-current", cwd=d["path"], ok=False) or "no branch"
+    if stands != d["branch"]:
+        bad.append("this folder stands on %s, your branch is %s: bring your commits there (git switch %s, then git merge or cherry-pick)" % (stands, d["branch"], d["branch"]))
     if dirty:
         bad.append("not committed yet:\n" + dirty[:600])
     if not 3 <= lines <= REPORT_MAX:
@@ -303,6 +371,8 @@ def ready(line, nothing=False):
             bad.append("no commit of yours on the branch. Nothing had to change? say so: ctl ready \"<why>\" --nothing")
         elif (d.get("checked") or {}).get("sha") != tip or d["checked"]["rc"]:
             bad.append("the check has not passed on your last commit %s: run `ctl check` first" % tip[:9])
+        elif c.brief(worker).get("proof", "").strip("`") != d["checked"].get("proof", ""):
+            bad.append("the proof command in your brief has not run yet: `ctl check` runs it")
         else:
             both = c.clash(c.fresh_line(), tip)
             if both:
@@ -311,11 +381,14 @@ def ready(line, nothing=False):
             extra["pr"] = pull_request(d, tip, bad)
     elif ahead != "0":
         bad.append("a %s worker commits nothing, but the branch has %s new commits" % (d["kind"], ahead))
-    if d["kind"] == "review" and not re.match(r"(MERGE|FIX)\b", line):
-        bad.append("a review starts with its verdict: MERGE or FIX, then the counts (high n, medium n, low n)")
+    if d["kind"] == "review":
+        m = re.match(r"(MERGE|FIX): high (\d+), medium (\d+)\b", line)
+        if not m:
+            bad.append("a review starts with its verdict and the counts, like this: MERGE: high 0, medium 0, low 2. Or: FIX: high 1, medium 0, low 0")
+        elif m.group(1) == "MERGE" and int(m.group(2)) + int(m.group(3)):
+            bad.append("high or medium findings mean FIX, not MERGE")
     if bad:
         raise c.Stop("NOT READY\n- " + "\n- ".join(bad), 2)
-    c.inbox(worker, "READY", "%s %s" % (tip[:12], line))
     c.change(worker, state="ready", now=None, ready={"sha": tip, "line": line, "at": c.stamp(), "nothing": nothing, **extra})
     L = c.launcher()
     try:
@@ -327,7 +400,7 @@ def ready(line, nothing=False):
 
 
 def pull_request(d, tip, bad):
-    rc, out, err = c.run(["gh", "pr", "view", d["branch"], "--json", "number,headRefOid,baseRefName,state,url"], d["path"])
+    rc, out, err = c.run(["gh", "pr", "view", d["branch"], "--json", "number,headRefOid,baseRefName,state,url,statusCheckRollup"], d["path"])
     p = json.loads(out) if rc == 0 else {}
     if not p or p["state"] != "OPEN":
         bad.append("no open pull request for %s: push the branch and open one against %s" % (d["branch"], c.conf("LINE")))
@@ -335,6 +408,13 @@ def pull_request(d, tip, bad):
         bad.append("the pull request shows %s, your last commit is %s: push it" % (p["headRefOid"][:9], tip[:9]))
     elif p["baseRefName"] != c.conf("LINE"):
         bad.append("the pull request goes to %s, it must go to %s" % (p["baseRefName"], c.conf("LINE")))
+    else:
+        import ship
+        _, wait, red = ship.required(p)
+        if red:
+            bad.append("red on GitHub: %s (%s). Mend it, `ctl check`, push, then ready again" % (", ".join(red), p["url"]))
+        elif wait:
+            bad.append("GitHub still checks: %s. Wait in the background (gh pr checks %s --watch), then ready again" % (", ".join(wait), p["number"]))
     return p.get("number")
 
 
@@ -355,6 +435,9 @@ def close(worker, drop=""):
         dirty = c.git("status", "--porcelain", cwd=path)
         if dirty:
             raise c.Stop("not closed: the folder holds unsaved work. Have it committed or name why it can go.\n" + dirty[:600])
+        head = c.sha("HEAD", cwd=path)
+        if head and not c.git("for-each-ref", "--contains", head, "--count=1", "refs/heads", "refs/remotes"):
+            raise c.Stop("not closed: no branch holds the commit this folder stands on (%s), so it would be lost. Keep it: git -C %s branch %s-rest" % (head[:9], shlex.quote(path), worker))
     if d["state"] in ("working", "asking") and not drop:
         raise c.Stop("not closed: %s is still %s. Wait for its READY, or `ctl close %s --drop \"<why>\"`." % (worker, d["state"], worker))
     if d["kind"] == "code" and not (d.get("ready") or {}).get("nothing") and d.get("branch"):
@@ -370,7 +453,10 @@ def close(worker, drop=""):
     c.change(worker, state="closed")
     c.log("closed %s%s. Branch %s was at %s%s" % (worker, ": dropped, " + drop if drop else "", d.get("branch"), tip,
                                                 " (deleted, it is on the line)" if gone else " (kept)"))
+    lesson = re.search(r"^FOR CONTROL:(.*)", c.read(os.path.join(c.worker_dir(worker), "REPORT.md")), flags=re.S | re.M)
     dest = os.path.join(c.LIVE, "archive", "workers", "%s-%s" % (worker, c.now().strftime("%Y%m%d-%H%M%S")))
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     shutil.move(c.worker_dir(worker), dest)
     c.say("%s is closed. Its papers: %s" % (worker, dest))
+    if lesson and len(lesson.group(1).strip(" <>-.\n")) > 5:
+        c.say("It left this for you:\n  %s\nWill the next worker need it? A check or a test first; else one line in PROJECT.md." % lesson.group(1).strip()[:900].replace("\n", "\n  "))

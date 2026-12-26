@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # .control
 ROOT = os.path.dirname(KIT)  # the project's main folder
@@ -33,7 +34,7 @@ def run(cmd, cwd=None, timeout=120, stdin=None):
     """(exit code, stdout, stderr). A missing program or a timeout is an exit code, never an exception."""
     try:
         p = subprocess.run(cmd, cwd=cwd or ROOT, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout, universal_newlines=True, errors="replace")
+                           timeout=timeout, encoding="utf-8", errors="replace")
         return p.returncode, p.stdout, p.stderr
     except FileNotFoundError:
         return 127, "", "%s is not installed" % cmd[0]
@@ -43,10 +44,26 @@ def run(cmd, cwd=None, timeout=120, stdin=None):
 
 def git(*args, cwd=None, ok=True, timeout=300):
     """git's output, stripped. ok=True: a failure stops the command with git's own words."""
-    rc, out, err = run(["git"] + list(args), cwd, timeout)
+    rc, out, err = run(["git", "-c", "core.quotePath=false"] + list(args), cwd, timeout)  # file names as they are, in any alphabet
     if rc and ok:
         raise Stop("git %s: %s" % (" ".join(args[:3]), (err or out).strip()[:600]))
     return out.strip() if rc == 0 else ""
+
+
+def changed(*args, cwd=None):
+    """[(letter, file)] of a `git diff`, each name exactly as it is on disk; a moved file counts as one deleted and one added."""
+    rc, out, err = run(["git", "diff", "--name-status", "--no-renames", "-z"] + list(args), cwd, 300)
+    if rc:
+        raise Stop("git diff %s: %s" % (" ".join(args), err.strip()[:600]))
+    parts = out.split("\0")
+    return list(zip(parts[0::2], parts[1::2]))
+
+
+def git_too_old():
+    """The way back and the clash warning need `git merge-tree --merge-base`, which came with git 2.40. "" = new enough."""
+    text = run(["git", "--version"])[1].strip()
+    m = re.search(r"(\d+)\.(\d+)", text)
+    return "" if m and (int(m.group(1)), int(m.group(2))) >= (2, 40) else "%s is too old, 2.40 or newer is needed: `brew install git`" % (text or "git")
 
 
 def git_ok(*args, cwd=None):
@@ -81,17 +98,29 @@ def conf(key=None):
     return c if key is None else c.get(key, "")
 
 
+def listed(text):
+    """A list with commas, from the settings or a brief. A name may hold spaces."""
+    return [re.sub(r"^\./(?=.)", "", x.strip().strip("`")) for x in text.split(",") if x.strip().strip("`")]
+
+
 def globs(key):
-    return [g for g in re.split(r"[,\s]+", conf(key)) if g]
+    return listed(conf(key))
 
 
 def matches(path, patterns):
-    """`dir/` means everything under it; `*` also crosses folders; `**/x/` also matches x at the top."""
+    """`dir/` and `dir` mean everything under it; `*` also crosses folders; `**/x/` also matches x at the top. `[` is a letter like any
+    other (Next.js: app/[id]/)."""
     for p in patterns:
-        p = p + "*" if p.endswith("/") else p
-        if fnmatch.fnmatch(path, p) or (p.startswith("**/") and fnmatch.fnmatch(path, p[3:])):
-            return True
+        p = p.replace("[", "[[]")
+        for q in (p, p[3:]) if p.startswith("**/") else (p,):
+            if any(fnmatch.fnmatchcase(path, x) for x in (q, q.rstrip("/"), q.rstrip("/") + "/*")):
+                return True
     return False
+
+
+def no_comma(patterns, tracked):
+    """Entries that look like several names with the comma forgotten: such a list would silently match nothing."""
+    return [p for p in patterns if " " in p and not any(matches(f, [p]) for f in tracked) and any(matches(f, p.split()) for f in tracked)]
 
 
 def pr_style():
@@ -102,8 +131,10 @@ def clash(a, b):
     """The files two commits would fight over if merged now. Touches no folder. A commit that is not there is an error, never "no clash"."""
     if not sha(a) or not sha(b):
         raise Stop("cannot compare %s with %s: one of them does not exist" % (a, b))
-    rc, out, _ = run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", a, b])
-    return out.splitlines()[1:] if rc == 1 else []
+    rc, out, err = run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", a, b])
+    if rc not in (0, 1):
+        raise Stop("git cannot compare %s with %s: %s" % (a[:9], b[-40:], git_too_old() or err.strip()[:300]))
+    return out.splitlines()[1:] if rc else []
 
 
 def line_ref():
@@ -111,8 +142,9 @@ def line_ref():
     return "origin/" + conf("LINE") if pr_style() else conf("LINE")
 
 
-def fresh_line():
-    """The line's newest commit, fetched first when it lives on GitHub; a local line is made from the live branch once."""
+def fresh_line(papers=False):
+    """The line's newest commit, fetched first when it lives on GitHub; a local line is made from the live branch once. papers=True: take in
+    control's own papers too; only for whoever holds the merge lock, or the line would move under a merge that is being checked."""
     if pr_style():
         git("fetch", "-q", "origin", conf("LINE"))
     elif not sha("refs/heads/" + conf("LINE")):
@@ -121,7 +153,7 @@ def fresh_line():
             raise Stop("the line `%s` does not exist and LIVE names no branch to make it from" % conf("LINE"), 2)
         git("branch", conf("LINE"), start)
         log("made the line %s at %s" % (conf("LINE"), start[:9]))
-    else:
+    elif papers:
         own_papers()
     tip = sha(line_ref())
     if not tip:
@@ -135,7 +167,7 @@ def own_papers():
     live, line = sha(conf("LIVE")) if conf("LIVE") else "", sha("refs/heads/" + conf("LINE"))
     if not live or git_ok("merge-base", "--is-ancestor", live, line) or git("branch", "--show-current", ok=False) == conf("LINE"):
         return
-    files = git("diff", "--name-only", "%s...%s" % (line, live)).splitlines()
+    files = [f for _, f in changed("%s...%s" % (line, live))]
     if not files or [f for f in files if not matches(f, globs("PROTECTED"))] or clash(line, live):
         return
     tree = git("merge-tree", "--write-tree", line, live).splitlines()[0]
@@ -159,14 +191,28 @@ def minutes_since(text):
 
 @contextlib.contextmanager
 def lock(name, wait=True):
-    """One holder at a time inside this project. Freed by the system when the process ends, however it ends."""
+    """One holder at a time inside this project. Freed by the system when the process ends, however it ends. wait: True, or how many seconds."""
     os.makedirs(LIVE, exist_ok=True)
+    end = time.time() + int(wait)
     with open(os.path.join(LIVE, ".%s.lock" % name), "a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-        except BlockingIOError:
-            raise Stop("another %s is running in this project; try again when it has ended" % name, 75)
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | (0 if wait is True else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if time.time() >= end:
+                    raise Stop("another %s is running in this project; try again when it has ended" % name, 75)
+                time.sleep(0.5)
         yield
+
+
+def running(name):
+    """Does somebody hold this lock right now?"""
+    try:
+        with lock(name, wait=False):
+            return False
+    except Stop:
+        return True
 
 
 def write(path, text):
@@ -217,10 +263,12 @@ def load(worker, must=True):
     return json.loads(text) if text else {}
 
 
-def change(worker, **fields):
-    """Write fields into the worker's record; a new state is dated and kept in its short history."""
+def change(worker, edit=None, **fields):
+    """Write fields into the worker's record; a new state is dated and kept in its short history. edit(record) returns more fields, worked out
+    on the record as it is now: control and the worker write at the same time, so what depends on the old value is never taken from a copy."""
     with lock("workers"):
         d = load(worker, must=False) or {"worker": worker, "asks": [], "history": []}
+        fields.update(edit(d) or {} if edit else {})
         if "state" in fields and fields["state"] != d.get("state"):
             d["history"].append("%s %s" % (stamp(), fields["state"]))
             d["since"] = stamp()
@@ -239,18 +287,14 @@ def workers(states=OPEN):
     return out
 
 
-def inbox(worker, word, text):
-    path = os.path.join(LIVE, "inbox", worker + ".md")
-    write(path, read(path) + "%s  %s  %s\n" % (stamp(), word, " ".join(text.split())))
-
-
-def my_worker():
+def my_worker(must=True):
     """The worker whose folder this command was started in."""
     here = os.path.realpath(git("rev-parse", "--show-toplevel", cwd=os.getcwd(), ok=False) or os.getcwd())
     for d in workers():
         if d.get("path") and os.path.realpath(d["path"]) == here:
             return d
-    raise Stop("this folder belongs to no open worker of %s: %s" % (conf("PROJECT"), here), 2)
+    if must:
+        raise Stop("this folder belongs to no open worker of %s: %s" % (conf("PROJECT"), here), 2)
 
 
 # ---------------------------------------------------------------- the brief's first lines
@@ -266,7 +310,7 @@ def brief(worker):
             head[m.group(1)] = m.group(2)
         elif line.startswith("## "):
             break
-    head["files"] = [p for p in re.split(r"[,\s]+", head.get("files", "")) if p and p != "none"]
+    head["files"] = [p for p in listed(head.get("files", "")) if p != "none"]
     return head
 
 

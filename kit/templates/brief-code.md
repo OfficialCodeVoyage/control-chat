@@ -1,10 +1,11 @@
 # Worker `{worker}`: <what the user will notice when it is done>
 kind: code
-model: sonnet xhigh  <!-- opus xhigh: money, sign-in, data, hard bugs, anything unclear -->
+model: opus medium  <!-- opus xhigh: money, sign-in, data, hard bugs, anything unclear -->
 branch: {worker}
-files: <folders and files it may change, comma between them>
+files: <folders (with a / at the end) and files it may change, comma between them>
 review: self  <!-- fresh = another agent must say MERGE before it merges -->
 minutes: 30
+proof:  <!-- optional: one command that fails today and passes when this is done; `ctl check` runs it too -->
 
 ## Goal
 <one or two sentences: what is true afterwards, for whom, and why the owner wants it. His words, if they help>

@@ -1,13 +1,13 @@
 #!/bin/bash
 # private-scan: nothing private in this repo. Looks at every tracked file and prints file:line of what it finds; exit 1 then.
-# Own words to look for as well (names of products, customers): one per line in .git/private-words, which never leaves this Mac.
+# Own words to look for as well (names of products, customers): one per line in .git/private-words of the main folder; it never leaves this Mac.
 cd "$(dirname "$0")/.." || exit 2
-bad=0
+bad=0; words="$(git rev-parse --git-common-dir)/private-words"  # the same list in every worktree
 look() { # look <what> <extended pattern>
   out="$(git grep -nIiE -e "$2" -- . ':!bin/private-scan' | cut -c1-160)"
   [ -n "$out" ] && { echo "$1:"; echo "$out" | sed 's/^/  /'; bad=1; }; }
 look "an absolute home path" '/(Users|home)/[a-z0-9._-]+/'
 look "an email address" '[a-z0-9._%+-]+@[a-z0-9-]+\.(com|ai|io|net|org|dev|app|co|ua|ru|de|me)([^a-z]|$)'
 look "something like a key" '(sk|pk|rk|ghp|gho|github_pat|xox[abp]|AKIA|AIza)[-_][a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY|(secret|token|password|api[_-]?key)["'"'"' ]*[:=] *["'"'"'][a-z0-9_/+-]{12,}'
-if [ -s .git/private-words ]; then look "a private name" "$(grep -v '^$' .git/private-words | paste -sd'|' -)"; else echo "note: .git/private-words is empty, names are not checked"; fi
+if [ -s "$words" ]; then look "a private name" "$(grep -v '^$' "$words" | paste -sd'|' -)"; else echo "note: .git/private-words is empty, names are not checked"; fi
 [ "$bad" = 0 ] && echo "clean"; exit $bad
