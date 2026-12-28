@@ -23,10 +23,10 @@ Newer tools for one project: say "update the kit" there, or `bin/update <project
 | `kit/launchers/orca.py` | the only file that knows Orca; another app is another file here |
 | `kit/models.conf` | the only place that names models |
 | `bin/init`, `bin/update` | put the kit into a project; bring a newer one in |
-| `bin/selftest` | tests every tool against throwaway projects, under a minute |
+| `bin/selftest` | tests every tool against throwaway projects, about half a minute |
 | `docs/RESEARCH.md` | what other people do, what was taken from whom, what was left and why |
 
-Needs: macOS with git, `/usr/bin/python3`, Orca with its command line tool, Claude Code; `gh` for projects with pull requests.
+Needs: macOS with git 2.40 or newer (`git --version`; older: `brew install git`), `/usr/bin/python3`, Orca with its command line tool, Claude Code; `gh` for projects with pull requests.
 
 The project's base (CLAUDE.md, rules, push guard) is not this kit's job: that is the `claude-code-project-foundation` repo of the same GitHub account. This sits on top of it.
 

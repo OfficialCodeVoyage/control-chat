@@ -1,6 +1,6 @@
 """The only file that knows Orca. Another app = another file here with the same functions, named in control.conf (LAUNCHER=).
 
-  me() ready(register) create(worker, branch, base) start(d, title, prompt_file, model, effort) send(d, subject, body)
+  me() ready(register) create(worker, branch, base) start(d, title, prompt_file, model, effort) stop(d) send(d, subject, body)
   ring(d, kind, subject, body, report) agents() screen(d, lines) note(d, status, comment) close(d) take_over()
   BELL: True when the app itself wakes control on "ready" and on a blocking question.
 
@@ -102,6 +102,25 @@ def start(d, title, prompt_file, model, effort):
             "got": "%s %s" % (r.get("model"), r.get("effort"))}
 
 
+def end(d):
+    """Close a worker's chat. Orca has two words for it: stop ends one that still works (and leaves a finished one open), release closes a finished one."""
+    if d.get("dispatch"):
+        for word in ("worker-stop", "worker-release"):
+            orca("orchestration", word, "--dispatch", d["dispatch"], must=False)
+
+
+def stop(d):
+    """End the worker's old chat before a second one opens in its folder. Not proven gone: a refusal, never a guess."""
+    end(d)
+    for _ in range(10):
+        chat = agents().get(os.path.realpath(d["path"]), {"state": "gone"})
+        if chat["state"] == "gone":
+            return
+        time.sleep(1)
+    raise c.Stop("the old chat of %s is still there (%s), and two chats in one folder overwrite each other. Look: ctl screen %s. Alive? ctl send %s. "
+                 "Dead for sure? The owner closes its row in Orca, then restart again" % (d["worker"], chat["state"], d["worker"], d["worker"]))
+
+
 def send(d, subject, body):
     """To a waiting question: its answer. To a working chat: mail. To a finished chat: new work, under a new id."""
     if d.get("question"):
@@ -155,9 +174,17 @@ def agents():
 
 
 def screen(d, lines=20):
+    """What its terminal shows; a worker that Orca runs as a chat without a terminal: the last things it said and did."""
     show = orca("orchestration", "worker-show", "--dispatch", d["dispatch"], must=False)
-    r = orca("terminal", "read", "--terminal", show.get("terminal") or d["terminal"], "--screen")
+    at = show.get("terminal") or d.get("terminal")
+    r = orca("terminal", "read", "--terminal", at, "--screen", must=False) if at else {}
     rows = [x.rstrip() for x in (r.get("terminal") or {}).get("tail", [])]
+    if not rows:
+        r = orca("orchestration", "worker-read", "--dispatch", d["dispatch"], "--limit", "20")
+        for m in (r.get("transcript") or {}).get("messages", []):
+            for b in m.get("blocks", []):
+                text = b.get("text") or b.get("output") or "%s: %s" % (b.get("name"), (b.get("input") or {}).get("description", ""))
+                rows += ["%s  %s" % (m.get("role"), x) for x in str(text).splitlines()[-6:]]
     return [x for x in rows if x.strip() and not set(x.strip()) <= set("─ ")][-lines:]
 
 
@@ -169,8 +196,6 @@ def note(d, status, comment):
 
 def close(d):
     """End the chat, then remove the folder. Never forced: Orca refuses when something in it is not saved."""
-    if d.get("dispatch"):
-        if not orca("orchestration", "worker-release", "--dispatch", d["dispatch"], must=False):
-            orca("orchestration", "worker-stop", "--dispatch", d["dispatch"], must=False)
+    end(d)
     if os.path.isdir(d["path"]):
         orca("worktree", "rm", "--worktree", "path:" + d["path"])

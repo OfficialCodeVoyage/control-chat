@@ -1,19 +1,41 @@
-all *ctl merge*
-all *ctl release*
-all *ctl launch*
-all *ctl close*
-all *ctl takeover*
+all ctl merge*
+all ctl release*
+all ctl launch*
+all ctl close*
+all ctl takeover*
 all gh pr merge*
-all git push --force*
+all gh pr -* merge*
+all gh api *pulls/*/merge*
+all git push *--force*
 all git push -f*
-all git push * --force*
+all git push * -f
+all git push * -f *
+all git push * +*
+all git push *--mirror*
+all git push *--all*
 all git update-ref*
+all git branch -f*
+all git branch --force*
 all git worktree remove*
 all git stash*
+all git switch {line}
+all git checkout {line}
+all git switch {live}
+all git checkout {live}
 all vercel --prod*
+all vercel * --prod*
 all vercel promote*
+all vercel rollback*
+all pkill*
+all killall*
 local git push*
-pr git push origin {line}*
-pr git push * HEAD:{line}*
-pr git push origin {live}*
-pr git push * *:{live}*
+pr git push * {line}
+pr git push * {line} *
+pr git push *:{line}
+pr git push *:{line} *
+pr git push *:refs/heads/{line}*
+pr git push * {live}
+pr git push * {live} *
+pr git push *:{live}
+pr git push *:{live} *
+pr git push *:refs/heads/{live}*

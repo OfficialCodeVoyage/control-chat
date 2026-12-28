@@ -18,5 +18,5 @@ Say MERGE or FIX on exactly this commit. You did not write it, and you change no
 4. Prove each finding: the input, what happens, what should happen. No style remarks. What you cannot prove is marked "suspected", three at most.
 
 ## Done
-- The report: findings as high, medium, low, each with file and line, the proof, the fix in one line. Then what you checked and found good.
+- The report: findings as high, medium, low, each with file and line, the proof, the fix in one line. Then what you checked and found good, and what you could not check.
 - `ctl ready "MERGE: high 0, medium 0, low 2"` or `ctl ready "FIX: high 1, medium 2, low 0"`, then stop. High or medium = FIX.

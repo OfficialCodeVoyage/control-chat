@@ -17,7 +17,11 @@ def heavy(label, cmd, cwd=None, logfile=None, timeout=None):
     """Run a heavy command when no other one runs. HEAVY_SCOPE=laptop: one lock file in /tmp for every project with this kit on this
     Mac: the only thing projects share; it holds the name of the running job, no work. HEAVY_SCOPE=project: this project only."""
     if os.environ.get("CONTROL_HEAVY"):  # already inside a heavy job
-        return subprocess.call(cmd, cwd=cwd)
+        with open(logfile or os.devnull, "w") as out:
+            try:
+                return subprocess.call(cmd, cwd=cwd, timeout=timeout, **({"stdout": out, "stderr": subprocess.STDOUT} if logfile else {}))
+            except subprocess.TimeoutExpired:
+                return 124
     path = "/tmp/control-heavy-%d.lock" % os.getuid() if c.conf("HEAVY_SCOPE") == "laptop" else os.path.join(c.LIVE, ".heavy.lock")
     end, told = time.time() + 60 * int(c.conf("HEAVY_WAIT_MINUTES")), 0
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)  # /tmp is open to all: never follow a link, never use a stranger's file
@@ -43,6 +47,9 @@ def heavy(label, cmd, cwd=None, logfile=None, timeout=None):
         out = open(logfile, "w") if logfile else None
         p = subprocess.Popen(["/usr/bin/nice", "-n", "15"] + cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT if out else None,
                              start_new_session=True, close_fds=True, env=dict(os.environ, CONTROL_HEAVY="1"))
+
+        if os.path.exists("/usr/bin/caffeinate"):  # the Mac does not fall asleep in the middle of it
+            subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
         def stop(*_):
             os.killpg(p.pid, signal.SIGTERM)
@@ -71,6 +78,7 @@ def doctor(quiet=False):
     ok(os.path.isdir(os.path.join(c.ROOT, ".git")), "main folder: " + c.ROOT, "%s is not the project's main folder" % c.ROOT)
     good, text = c.launcher().ready()
     ok(good, text, text)
+    ok(not c.git_too_old(), "git is new enough", c.git_too_old())
     branch = c.git("branch", "--show-current", ok=False)
     tracked = c.git("ls-files", ".control", ok=False)
     ok(tracked, "the kit is committed (branch %s)" % branch, ".control is not committed yet: a fresh copy of the project would not have it", soft=True)
@@ -78,8 +86,13 @@ def doctor(quiet=False):
        "write one line with * into .control/live/.gitignore")
     if c.pr_style():
         ok(c.run(["gh", "auth", "status"])[0] == 0, "GitHub answers", "`gh` is not signed in: the owner types `! gh auth login`")
-        ok(c.conf("CI_CHECK"), "merges wait for the GitHub check `%s`" % c.conf("CI_CHECK"), "CI_CHECK is empty: merges wait for every check GitHub shows", soft=True)
+        ok(c.conf("CI_CHECK") not in ("", "none"), "merges wait for the GitHub check `%s`" % c.conf("CI_CHECK"), "CI_CHECK is %s" % (
+            "none: nothing on GitHub holds a merge back" if c.conf("CI_CHECK") else "empty: merges wait for every check GitHub shows"), soft=True)
     ok(c.conf("CHECK"), "check: " + c.conf("CHECK"), "CHECK is empty in control.conf: nothing can be proven")
+    odd = [w for w in re.split(r"[,\s]+", c.conf("NEEDS_YES").lower()) if w and w not in ("release", "merge", "back")]
+    ok(not odd, "needs his yes: " + c.conf("NEEDS_YES"), "NEEDS_YES in control.conf says `%s`: it knows only release, merge, back" % " ".join(odd))
+    lost = [x for key in ("RISKY", "PROTECTED") for x in c.no_comma(c.globs(key), c.git("ls-files", ok=False).splitlines())]
+    ok(not lost, "RISKY and PROTECTED can be read", "control.conf: a comma is missing between the names in `%s`: as it stands it protects nothing" % "; ".join(lost))
     ok(sha_line(), "the line %s is at %s" % (c.line_ref(), sha_line()[:9]), "the line %s does not exist yet (made at the first launch)" % c.line_ref(), soft=True)
     free = shutil.disk_usage(c.ROOT).free // 10**9
     ok(free >= 10, "%d GB free" % free, "only %d GB free on this disk" % free)
@@ -114,7 +127,10 @@ def models():
 def takeover():
     """This chat becomes control: its name goes on file, the workers' messages come here, the old chat's commands are refused."""
     L = c.launcher()
-    for d in ("inbox", "workers", "archive", "releases"):
+    d = c.my_worker(must=False) or next((d for d in c.workers() if d.get("terminal") and d["terminal"] == L.me()), None)
+    if d:
+        raise c.Stop("this is the chat or the folder of the worker %s: a worker never becomes control. Control's chat stands in %s" % (d["worker"], c.ROOT), 2)
+    for d in ("workers", "archive", "releases"):
         os.makedirs(os.path.join(c.LIVE, d), exist_ok=True)
     c.write(os.path.join(c.LIVE, ".gitignore"), "*\n")
     good, text = L.ready(register=True)

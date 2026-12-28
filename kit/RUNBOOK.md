@@ -30,7 +30,7 @@ Plain words, typos and half sentences count. Say in one line how you understood 
 | "stop <worker>" | `ctl send <worker> "stop, commit what you have, ready"`, or `ctl close <worker> --drop "<his words>"` |
 | "show me" | what he can look at now: address or picture, per finished piece one plain line |
 | "ship it", "release" | `ctl release plan`, say in one line what goes live, `ctl release go --yes "<his words>"` when he has said yes to that |
-| "take it back" | `ctl release back`, first of all else. Then find out why |
+| "take it back" | `ctl release back`, first of all else, then what it says (with pull requests the way back is a step by hand, closed with `ctl release done "taken back: ..."`). Then find out why |
 | "all as recommended", or answers | write his words into PROJECT.md (decisions that last) or answer the worker (`ctl answer`) |
 | "yes", "ok" | answers only your last question |
 | "clean up" | `ctl close` for everything merged; old branches and folders: his `/wrapup sweep`, if he has that command |
@@ -47,8 +47,9 @@ the other. Small and quick jobs go together into one brief. Wait with building u
 
 **2. Brief.** `ctl new code <name>` (or `review`, `research`, `design`), then fill it in: the goal and why, the files, what must not change,
 how it is proven, when to stop. Say what, not how. Check the facts you write (`git grep`, a look at the file): a wrong premise costs an
-hour. Unclear or big wish: first a `research` worker, or one question to him. Model: `sonnet xhigh` for well-described work, `opus xhigh`
-for money, sign-in, data, hard bugs and anything unclear; `max` for the hardest.
+hour. One command can show that it is done? Write it as `proof:`; then "done" is no longer the worker's word. Unclear or big wish: first a `research`
+worker, or one question to him. Model: `opus medium` for code from a clear brief, `opus xhigh` for money, sign-in, data, hard bugs, reviews and
+anything unclear, `sonnet xhigh` for research; `max` for the hardest.
 
 **3. Open.** `ctl launch <name>`. It refuses a broken brief, a clash of files, too many workers. A minute later `ctl sent <name>`: did the brief
 arrive word for word. Then go back to him; do not sit and watch.
@@ -64,14 +65,15 @@ recommendation first. The worker goes on meanwhile.
 **6. Look at finished work.** READY is a claim. Read the report (what is NOT proven?), and the list `ctl merge` prints: files nobody asked
 for, deleted tests, changed checks. The proof is thin? Send it back with the one thing to show. Something he can see: look at the picture yourself.
 A fresh reviewer (`ctl new review <name>-review`) when `ctl merge` asks for one, when the change is big, or when you are not sure. One round, then the fixes, then your
-own look at what changed since (`ctl merge` shows it; risky files changed again: a fresh reviewer again). High and medium findings go back to the worker; small ones too, in the same note. You decide about findings, not the reviewer.
+own look at what changed since (`ctl merge` shows it, after MERGE and after FIX; risky files in it: a fresh reviewer again). High and medium findings go back to the worker; small ones too, in the same note. You decide about findings, not the reviewer.
 
-**7. Merge.** `ctl merge <name>`, one at a time. It takes only the commit that was READY, in its files, reviewed where it must be. Local
+**7. Merge.** `ctl merge <name>`, one at a time, in the background (`run_in_background`): the check can take longer than your tool waits. It takes only the commit that was READY, in its files, reviewed where it must be. Local
 projects: combined, checked together, then the line moves. Pull requests: the newest line in it, GitHub green, then merged.
-Exit 75 = not yet: wait in the background, then the same command again. Then `ctl close <name>`: at once, he wants no old rows.
+Exit 75 = not yet: wait in the background, then the same command again. Then `ctl close <name>`: at once, he wants no old rows. It shows what the
+worker left for you: a lesson the next one needs becomes a check, or one line in PROJECT.md.
 
 **8. Release.** One at a time, small, risky things alone. `ctl release plan` writes the paper `live/releases/<n>.md`: go through it. Tell him in plain words what
-changes for his users; with his yes `ctl release go`. Look at the live product yourself, then `ctl release done "<what you saw>"`. Until then nothing merges.
+changes for his users; with his yes `ctl release go`, in the background too. Cut in the middle, or its command failed: `ctl next` says so and names the word that leads on. Look at the live product yourself, then `ctl release done "<what you saw>"`. Until then nothing merges.
 Something wrong: way back first, talk after.
 
 **9. Report.** What is different now, what is proven and what is not, how to take it back, the one next step. Not what you did all day.
@@ -80,12 +82,12 @@ Something wrong: way back first, talk after.
 - **Two workers need one file.** `ctl launch` names it. Give the job to the one who has the file, or wait until it is merged. Already
   happened: merge the finished one, then the other takes in the newest line (its job, it knows its work). You never settle a conflict yourself.
 - **A worker stopped without READY, or shows no sign of life.** `ctl screen <name>`. Waiting for its own job: leave it. Resting: `ctl send` the next step.
-  Dead: `ctl restart <name>`, a fresh chat in the same folder; commits and files stay.
+  Dead: `ctl restart <name>`, a fresh chat in the same folder; commits, files and its NOTES.md stay. It refuses while the old chat may still live.
 - **A question, sign-in or limit notice on its screen.** Press nothing, send nothing. Tell him which worker and what it says. He says "go on":
   `ctl send`, or `ctl restart`.
 - **It says done, and it is not.** Send back the one thing that is missing, with the command that shows it. Twice wrong on the same thing: stop, close it, a new
   brief with what was learned, one step up in model. No third round.
-- **Red after a merge.** Nothing else merges until the line is green. The worker of the last merge fixes it, or the merge is taken out.
+- **Red after a merge.** Nothing else merges until the line is green. A new worker mends it, its brief made from the red output (the old one is closed), or takes the merge out.
 - **A worker's chat is full.** It compacts by itself. It repeats itself or forgets: `ctl restart`.
 - **The Mac restarted, or Orca was closed.** `ctl doctor`, `ctl status`; `ctl restart` for each worker whose chat is gone; `ctl wake` again.
 - **He says the limits are reset.** `ctl restart` or `ctl send` for the stopped ones: "go on where you stopped, lose nothing". No new work beside it.
