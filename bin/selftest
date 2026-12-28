@@ -553,7 +553,12 @@ fake "$L" watch gone ""; ok "a chat that is gone" 0 "ctl restart watch" "$C" wak
 ok "restart it in its folder" 0 "is working" "$C" restart watch
 
 # --- one heavy job at a time
-"$C" heavy one sleep 2 & sleep 0.5; [ "$(uname)" = Darwin ] && ok "the Mac stays awake for it" 0 - pgrep -P "$(sed 's/.*pid \([0-9]*\).*/\1/' .control/live/.heavy.lock)" caffeinate; ok "a second heavy job waits its turn" 0 "waiting for another heavy job: shop / one" "$C" heavy two true; wait
+# each step waits for the one before to show, never for a number of seconds: GitHub's Macs are slow
+until_() { for _ in $(seq 150); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; } # until_ <command>: up to half a minute
+awake() { pgrep -P "$(sed -n 's/.* one, pid \([0-9]*\).*/\1/p' .control/live/.heavy.lock)" caffeinate; }
+"$C" heavy one bash -c "for i in \$(seq 300); do [ -f '$T/first-may-end' ] && exit; sleep 0.2; done" & until_ grep -q "/ one, pid" .control/live/.heavy.lock
+[ "$(uname)" = Darwin ] && { until_ awake; ok "the Mac stays awake for it" 0 - awake; }
+"$C" heavy two true > "$T/second" 2>&1 & until_ grep -q waiting "$T/second"; touch "$T/first-may-end"; wait; ok "a second heavy job waits its turn" 0 "waiting for another heavy job: shop / one" cat "$T/second"
 ok "a heavy job's exit code comes back" 7 - "$C" heavy three /bin/sh -c 'exit 7'
 
 # --- two projects never mix; one control chat at a time
